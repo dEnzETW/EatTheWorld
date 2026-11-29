@@ -3019,12 +3019,10 @@ local function CreateGrabPlayerUI()
     local parentOK = pcall(function() gui.Parent = CoreGui end)
     if not parentOK or not gui.Parent then gui.Parent = PlayerGui end
 
-    local camera = Workspace.CurrentCamera
-    local viewport = camera and camera.ViewportSize or Vector2.new(800, 600)
-    local maxPanelHeight = math.max(150, viewport.Y - 24)
+    -- Match the TP Grab panel dimensions exactly: 150 x 245 px.
     local panel = make("Frame", {
         Name = "GrabPlayerPanel",
-        Size = UDim2.fromOffset(130, 110),
+        Size = UDim2.fromOffset(150, 245),
         Position = UDim2.new(0, 18, 0.27, 0),
         BackgroundColor3 = C.panel,
         BorderSizePixel = 0,
@@ -3069,8 +3067,8 @@ local function CreateGrabPlayerUI()
     }, panel)
     round(refresh, 6)
     local list = make("ScrollingFrame", {
-        Name = "PlayerList", Position = UDim2.fromOffset(6, 78),
-        Size = UDim2.new(1, -12, 0, 26), BackgroundColor3 = C.row,
+        Name = "PlayerList", Position = UDim2.fromOffset(8, 78),
+        Size = UDim2.new(1, -16, 0, 157), BackgroundColor3 = C.row,
         BackgroundTransparency = 0, BorderSizePixel = 0,
         ScrollBarThickness = 2, ScrollBarImageColor3 = C.muted,
         CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -3094,7 +3092,12 @@ local function CreateGrabPlayerUI()
         TextSize = 10, AutoButtonColor = false,
     }, gui)
     round(floating, 29)
-    make("UIStroke", {Color = UI.Theme.Border, Thickness = 1.5, Transparency = 0.05}, floating)
+    -- Strong purple dEnzCreator signature outline around the transparent GRAB button.
+    make("UIStroke", {
+        Color = UI.Theme.BorderBright or UI.Theme.Border,
+        Thickness = 2.5,
+        Transparency = 0,
+    }, floating)
 
     local reopen = make("TextButton", {
         Name = "ReopenGrabPlayer", Position = UDim2.fromOffset(18, 70),
@@ -3192,13 +3195,10 @@ local function CreateGrabPlayerUI()
         end
     end
 
-    local function updatePanelHeight(playerCount)
-        local rowHeight, rowGap = 29, 2
-        local desiredListHeight = math.max(26, playerCount * (rowHeight + rowGap) + 6)
-        local desiredPanelHeight = 84 + desiredListHeight + 6
-        local finalHeight = math.min(desiredPanelHeight, maxPanelHeight)
-        panel.Size = UDim2.fromOffset(130, finalHeight)
-        list.Size = UDim2.new(1, -12, 0, math.max(20, finalHeight - 84))
+    local function updatePanelHeight()
+        -- Fixed outer dimensions match TP Grab; the player list scrolls when needed.
+        panel.Size = UDim2.fromOffset(150, 245)
+        list.Size = UDim2.new(1, -16, 0, 157)
         list.CanvasPosition = Vector2.new(0, 0)
     end
 
@@ -3222,7 +3222,7 @@ local function CreateGrabPlayerUI()
             return an < bn
         end)
         if selectedTarget and selectedTarget.Parent ~= Players then selectedTarget = nil end
-        updatePanelHeight(#roster)
+        updatePanelHeight()
         if #roster == 0 then
             make("TextLabel", {
                 Name = "EmptyLabel", Size = UDim2.new(1, -4, 0, 24),
