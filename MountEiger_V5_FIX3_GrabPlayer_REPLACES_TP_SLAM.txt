@@ -2983,15 +2983,17 @@ local function CreateGrabPlayerUI()
     local GUI_NAME = "dEnzCreator_GrabPlayer_MANUAL"
     local FOLLOW_CLEARANCE = 1.0
     local C = {
-        bg = Color3.fromRGB(23, 26, 31),
-        panel = Color3.fromRGB(30, 34, 41),
-        row = Color3.fromRGB(42, 47, 56),
-        on = Color3.fromRGB(35, 139, 82),
-        off = Color3.fromRGB(65, 72, 83),
-        text = Color3.fromRGB(242, 244, 247),
-        muted = Color3.fromRGB(160, 169, 181),
-        stroke = Color3.fromRGB(69, 78, 91),
+        bg = UI.Theme.Background,
+        panel = UI.Theme.Background,
+        header = UI.Theme.Header,
+        row = UI.Theme.Row,
+        on = UI.Theme.Auto,
+        off = UI.Theme.Off,
+        text = UI.Theme.Text,
+        muted = UI.Theme.Muted,
+        stroke = UI.Theme.Border,
         warn = Color3.fromRGB(255, 180, 90),
+        execute = Color3.fromRGB(30, 145, 88),
     }
 
     local function make(className, props, parentObject)
@@ -3004,10 +3006,8 @@ local function CreateGrabPlayerUI()
         make("UICorner", {CornerRadius = UDim.new(0, radius)}, obj)
     end
 
-    -- Remove only a stale copy of this GrabPlayer UI.
     pcall(function()
-        local old = CoreGui:FindFirstChild(GUI_NAME)
-            or PlayerGui:FindFirstChild(GUI_NAME)
+        local old = CoreGui:FindFirstChild(GUI_NAME) or PlayerGui:FindFirstChild(GUI_NAME)
         if old then old:Destroy() end
     end)
 
@@ -3019,81 +3019,92 @@ local function CreateGrabPlayerUI()
     local parentOK = pcall(function() gui.Parent = CoreGui end)
     if not parentOK or not gui.Parent then gui.Parent = PlayerGui end
 
+    local camera = Workspace.CurrentCamera
+    local viewport = camera and camera.ViewportSize or Vector2.new(800, 600)
+    local maxPanelHeight = math.max(150, viewport.Y - 24)
     local panel = make("Frame", {
         Name = "GrabPlayerPanel",
-        Size = UDim2.fromOffset(130, 315),
+        Size = UDim2.fromOffset(130, 110),
         Position = UDim2.new(0, 18, 0.27, 0),
         BackgroundColor3 = C.panel,
         BorderSizePixel = 0,
+        ClipsDescendants = true,
     }, gui)
     round(panel, 11)
-    make("UIStroke", {Color = C.stroke, Transparency = 0.35}, panel)
+    make("UIStroke", {Color = C.stroke, Thickness = 2, Transparency = 0.12}, panel)
 
     local header = make("Frame", {
-        Name = "Header", Size = UDim2.new(1, 0, 0, 43),
-        BackgroundColor3 = C.bg, BorderSizePixel = 0,
+        Name = "Header", Size = UDim2.new(1, 0, 0, 34),
+        BackgroundColor3 = C.header, BorderSizePixel = 0, Active = true,
     }, panel)
-    round(header, 11)
+    round(header, 10)
     make("Frame", {
-        Position = UDim2.new(0, 0, 1, -12), Size = UDim2.new(1, 0, 0, 12),
-        BackgroundColor3 = C.bg, BorderSizePixel = 0,
+        Position = UDim2.new(0, 0, 1, -9), Size = UDim2.new(1, 0, 0, 9),
+        BackgroundColor3 = C.header, BorderSizePixel = 0,
     }, header)
     make("TextLabel", {
-        BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 0),
-        Size = UDim2.new(1, -52, 1, 0), Font = Enum.Font.GothamBold,
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 0),
+        Size = UDim2.new(1, -48, 1, 0), Font = Enum.Font.GothamBold,
         Text = "GrabPlayer", TextColor3 = C.text, TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Left,
     }, header)
     local close = make("TextButton", {
-        Position = UDim2.new(1, -35, 0, 7), Size = UDim2.fromOffset(28, 28),
+        Position = UDim2.new(1, -31, 0, 5), Size = UDim2.fromOffset(25, 25),
         BackgroundColor3 = C.row, BorderSizePixel = 0, Text = "×",
-        TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 18,
+        TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 16,
     }, header)
-    round(close, 8)
+    round(close, 7)
 
     local status = make("TextLabel", {
-        BackgroundTransparency = 1, Position = UDim2.fromOffset(7, 47),
-        Size = UDim2.new(1, -14, 0, 22), Font = Enum.Font.Gotham,
-        Text = "OFF | Choose a player", TextColor3 = C.muted, TextSize = 10,
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(7, 36),
+        Size = UDim2.new(1, -14, 0, 17), Font = Enum.Font.Gotham,
+        Text = "OFF | Choose a player", TextColor3 = C.muted, TextSize = 9,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
     }, panel)
     local refresh = make("TextButton", {
-        Position = UDim2.new(1, -60, 0, 72), Size = UDim2.fromOffset(53, 24),
+        Position = UDim2.new(1, -53, 0, 54), Size = UDim2.fromOffset(46, 20),
         BackgroundColor3 = C.row, BorderSizePixel = 0, Text = "Refresh",
-        TextColor3 = C.text, Font = Enum.Font.GothamMedium, TextSize = 10,
+        TextColor3 = C.text, Font = Enum.Font.GothamMedium, TextSize = 9,
     }, panel)
     round(refresh, 6)
     local list = make("ScrollingFrame", {
-        Name = "PlayerList", Position = UDim2.fromOffset(6, 102),
-        Size = UDim2.new(1, -12, 1, -112), BackgroundTransparency = 1,
-        BorderSizePixel = 0, ScrollBarThickness = 3,
-        ScrollBarImageColor3 = C.muted, CanvasSize = UDim2.new(),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        Name = "PlayerList", Position = UDim2.fromOffset(6, 78),
+        Size = UDim2.new(1, -12, 0, 26), BackgroundColor3 = C.row,
+        BackgroundTransparency = 0, BorderSizePixel = 0,
+        ScrollBarThickness = 2, ScrollBarImageColor3 = C.muted,
+        CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
     }, panel)
+    round(list, 6)
     local listLayout = make("UIListLayout", {
-        Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder,
+    }, list)
+    make("UIPadding", {
+        PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3),
+        PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
     }, list)
 
+    -- Fixed floating execute control: no drag handlers.
     local floating = make("TextButton", {
-        Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(1, 1),
-        Position = UDim2.new(1, -24, 1, -105), Size = UDim2.fromOffset(60, 60),
-        BackgroundColor3 = C.on, BorderSizePixel = 0, Text = "EXEC",
+        Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -70, 0.24, 0), Size = UDim2.fromOffset(58, 58),
+        BackgroundColor3 = C.execute, BorderSizePixel = 0, Text = "EXEC",
         TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold,
         TextSize = 11, AutoButtonColor = true,
     }, gui)
-    make("UICorner", {CornerRadius = UDim.new(1, 0)}, floating)
-    make("UIStroke", {Color = Color3.fromRGB(190, 255, 215), Transparency = 0.5}, floating)
+    round(floating, 29)
+    make("UIStroke", {Color = C.stroke, Thickness = 1.5, Transparency = 0.15}, floating)
+
     local reopen = make("TextButton", {
         Name = "ReopenGrabPlayer", Position = UDim2.fromOffset(18, 70),
-        Size = UDim2.fromOffset(92, 30), BackgroundColor3 = C.bg,
+        Size = UDim2.fromOffset(92, 28), BackgroundColor3 = C.header,
         BorderSizePixel = 0, Text = "GrabPlayer", TextColor3 = C.text,
         Font = Enum.Font.GothamBold, TextSize = 10, Visible = false,
     }, gui)
     round(reopen, 8)
 
     local selectedTarget, rowButtons = nil, {}
-    local busy, dragMoved = false, false
+    local busy = false
     local connections = {}
     local function track(connection)
         table.insert(connections, connection)
@@ -3180,10 +3191,21 @@ local function CreateGrabPlayerUI()
         end
     end
 
+    local function updatePanelHeight(playerCount)
+        local rowHeight, rowGap = 29, 2
+        local desiredListHeight = math.max(26, playerCount * (rowHeight + rowGap) + 6)
+        local desiredPanelHeight = 84 + desiredListHeight + 6
+        local finalHeight = math.min(desiredPanelHeight, maxPanelHeight)
+        panel.Size = UDim2.fromOffset(130, finalHeight)
+        list.Size = UDim2.new(1, -12, 0, math.max(20, finalHeight - 84))
+        list.CanvasPosition = Vector2.new(0, 0)
+    end
+
     local function refreshPlayers()
-        -- Remove generated rows only; preserve UIListLayout.
         for _, child in ipairs(list:GetChildren()) do
-            if child ~= listLayout and child:IsA("GuiObject") then child:Destroy() end
+            if child ~= listLayout and not child:IsA("UIPadding") and child:IsA("GuiObject") then
+                child:Destroy()
+            end
         end
         rowButtons = {}
         local roster, seenUserIds = {}, {}
@@ -3199,80 +3221,70 @@ local function CreateGrabPlayerUI()
             return an < bn
         end)
         if selectedTarget and selectedTarget.Parent ~= Players then selectedTarget = nil end
+        updatePanelHeight(#roster)
         if #roster == 0 then
             make("TextLabel", {
-                Name = "EmptyLabel", Size = UDim2.new(1, -4, 0, 32),
-                BackgroundTransparency = 1, Text = "No other players in this server",
-                TextColor3 = C.muted, Font = Enum.Font.Gotham, TextSize = 10,
+                Name = "EmptyLabel", Size = UDim2.new(1, -4, 0, 24),
+                BackgroundTransparency = 1, Text = "No other players",
+                TextColor3 = C.muted, Font = Enum.Font.Gotham, TextSize = 9,
             }, list)
             setTarget(nil)
             return
         end
         for index, player in ipairs(roster) do
             local row = make("Frame", {
-                Name = "Player_" .. player.UserId, Size = UDim2.new(1, -4, 0, 38),
+                Name = "Player_" .. player.UserId, Size = UDim2.new(1, -4, 0, 29),
                 BackgroundColor3 = C.row, BorderSizePixel = 0, LayoutOrder = index,
             }, list)
-            round(row, 7)
+            round(row, 6)
             make("TextLabel", {
-                BackgroundTransparency = 1, Position = UDim2.fromOffset(9, 0),
-                Size = UDim2.new(1, -55, 1, 0), Font = Enum.Font.GothamMedium,
+                BackgroundTransparency = 1, Position = UDim2.fromOffset(7, 0),
+                Size = UDim2.new(1, -49, 1, 0), Font = Enum.Font.GothamMedium,
                 Text = player.DisplayName .. "  (@" .. player.Name .. ")",
-                TextColor3 = C.text, TextSize = 10,
+                TextColor3 = C.text, TextSize = 9,
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 TextXAlignment = Enum.TextXAlignment.Left,
             }, row)
             local toggle = make("TextButton", {
-                Position = UDim2.new(1, -43, 0, 5), Size = UDim2.fromOffset(36, 28),
+                Position = UDim2.new(1, -40, 0, 3), Size = UDim2.fromOffset(34, 23),
                 BackgroundColor3 = selectedTarget == player and C.on or C.off,
                 BorderSizePixel = 0, Text = selectedTarget == player and "ON" or "OFF",
-                TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 10,
+                TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 9,
                 AutoButtonColor = true,
             }, row)
-            round(toggle, 14)
+            round(toggle, 12)
             rowButtons[player.UserId] = toggle
             track(toggle.Activated:Connect(function()
                 if selectedTarget == player then setTarget(nil) else setTarget(player) end
             end))
         end
         if selectedTarget then setStatus("Target: @" .. selectedTarget.Name, C.on)
-        else setStatus("OFF | Turn ON one player", C.muted) end
+        else setStatus("OFF | Choose a player", C.muted) end
     end
 
     track(refresh.Activated:Connect(refreshPlayers))
-    track(floating.Activated:Connect(function()
-        if dragMoved then dragMoved = false; return end
-        executeOnce()
-    end))
+    track(floating.Activated:Connect(executeOnce))
     track(close.Activated:Connect(function() panel.Visible = false; reopen.Visible = true end))
     track(reopen.Activated:Connect(function() panel.Visible = true; reopen.Visible = false end))
 
-    local dragging, dragInput, dragStart, startPosition = false, nil, nil, nil
-    track(floating.InputBegan:Connect(function(input)
+    -- Drag the compact player panel by its header only. The EXEC button stays fixed.
+    local dragging, dragStart, startPosition = false, nil, nil
+    track(header.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true; dragMoved = false; dragStart = input.Position; startPosition = floating.Position
+            dragging = true
+            dragStart = input.Position
+            startPosition = panel.Position
             track(input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then dragging = false; dragInput = nil end
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
             end))
         end
     end))
-    track(floating.InputChanged:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            dragInput = input
-        end
-    end))
     track(UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
             local delta = input.Position - dragStart
-            if delta.Magnitude > 5 then dragMoved = true end
-            floating.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X,
+            panel.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X,
                 startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
         end
-    end))
-    track(Players.PlayerAdded:Connect(refreshPlayers))
-    track(Players.PlayerRemoving:Connect(function(player)
-        if player == selectedTarget then selectedTarget = nil end
-        refreshPlayers()
     end))
     track(gui.Destroying:Connect(function()
         busy = false
