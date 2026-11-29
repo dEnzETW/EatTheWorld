@@ -3084,16 +3084,17 @@ local function CreateGrabPlayerUI()
         PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
     }, list)
 
-    -- Fixed floating execute control: no drag handlers.
+    -- Fixed floating GRAB control: transparent dEnzCreator theme, no drag handlers.
     local floating = make("TextButton", {
         Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -70, 0.24, 0), Size = UDim2.fromOffset(58, 58),
-        BackgroundColor3 = C.execute, BorderSizePixel = 0, Text = "EXEC",
-        TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold,
-        TextSize = 11, AutoButtonColor = true,
+        Position = UDim2.new(1, -10, 0.24, 0), Size = UDim2.fromOffset(58, 58),
+        BackgroundColor3 = UI.Theme.Auto, BackgroundTransparency = 0.38,
+        BorderSizePixel = 0, Text = "GRAB",
+        TextColor3 = UI.Theme.Text, Font = Enum.Font.GothamBold,
+        TextSize = 10, AutoButtonColor = false,
     }, gui)
     round(floating, 29)
-    make("UIStroke", {Color = C.stroke, Thickness = 1.5, Transparency = 0.15}, floating)
+    make("UIStroke", {Color = UI.Theme.Border, Thickness = 1.5, Transparency = 0.05}, floating)
 
     local reopen = make("TextButton", {
         Name = "ReopenGrabPlayer", Position = UDim2.fromOffset(18, 70),
