@@ -2,6 +2,7 @@
 -- Base: decoded MountEiger_SafetyGuard_V4_OBF_FIXED2.
 -- V5 update: Replace Instance; a new execution shuts down the prior registered instance.
 -- Integration: replaced TP Slam UI/process with manual GrabPlayer (130px, no follow/retry).
+-- GrabPlayer update: saves the starting pivot and returns there 0.5s after the Grab trigger.
 -- Header: dEnzCreator with collapse (-) and close (×) controls.
 -- Emergency Stop integration is intentionally omitted per user request.
 -- Original V2 and V4 source files remain untouched.
@@ -3186,6 +3187,7 @@ local function CreateGrabPlayerUI()
         local pivotRelativeToRoot = myRoot.CFrame:ToObjectSpace(myChar:GetPivot())
         local desiredPivot = desiredCFrame * pivotRelativeToRoot
 
+        local originPivot = myChar:GetPivot()
         busy = true
         setStatus("Executing once on @" .. target.Name, C.on)
         local moved, moveError = pcall(function() myChar:PivotTo(desiredPivot) end)
@@ -3200,12 +3202,24 @@ local function CreateGrabPlayerUI()
             if useRemote then remoteGrab:FireServer(false, false, true)
             else localGrab:Fire() end
         end)
+
+        -- Return to the exact starting pivot after the Grab trigger has had time to process.
+        if fired then task.wait(0.5) end
+        local returned, returnError = pcall(function()
+            if LocalPlayer.Character == myChar and myChar.Parent then
+                myChar:PivotTo(originPivot)
+            else
+                error("Character changed before return")
+            end
+        end)
         busy = false
-        if fired then
+        if not returned then
+            setStatus("Return to origin failed: " .. tostring(returnError), C.warn)
+        elseif fired then
             local path = useRemote and "Character.Events RemoteEvent" or "LocalEvents BindableEvent fallback"
-            setStatus("Grab called via " .. path .. " | @" .. target.Name, useRemote and C.on or C.warn)
+            setStatus("Grab sent | Returned to origin | @" .. target.Name .. " (" .. path .. ")", useRemote and C.on or C.warn)
         else
-            setStatus("Grab trigger failed: " .. tostring(fireError), C.warn)
+            setStatus("Grab trigger failed; returned to origin: " .. tostring(fireError), C.warn)
         end
     end
 
