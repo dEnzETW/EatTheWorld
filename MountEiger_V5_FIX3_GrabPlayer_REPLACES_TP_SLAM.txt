@@ -323,6 +323,8 @@ function UI:NewWindow(title)
     self.ContentContainer.BorderSizePixel = 0
     self.ContentContainer.ClipsDescendants = true
     self.ContentContainer.ScrollingDirection = Enum.ScrollingDirection.Y
+    self.ContentContainer.ScrollingEnabled = true
+    self.ContentContainer.Active = true
     self.ContentContainer.ScrollBarThickness = 3
     self.ContentContainer.ScrollBarImageColor3 = UI.Theme.Border
     self.ContentContainer.CanvasSize = UDim2.new(0, 0, 0, 0)
@@ -543,14 +545,13 @@ function UI:NewSection(title)
         end
     end)
     function section:CreateToggle(text, callback)
-        local isEven = #section.Buttons % 2 == 0
+        -- Two-column grid: calculate row from the item index, not ContentY.
+        -- ContentY is total height and must only advance after every second item.
+        local itemIndex = #section.Buttons
+        local rowIndex = math.floor(itemIndex / 2)
+        local columnIndex = itemIndex % 2
         local btnSize = UDim2.new(0.50, 0, 0, 31)
-        local btnPosition
-        if isEven then
-            btnPosition = UDim2.new(0.50, 0, 0, section.ContentY)
-        else
-            btnPosition = UDim2.new(0, 0, 0, section.ContentY)
-        end
+        local btnPosition = UDim2.new(columnIndex * 0.50, 0, 0, rowIndex * 31)
         local btn = Instance.new("TextButton")
         btn.Name = "ToggleBtn_" .. text
         btn.Size = btnSize
@@ -587,21 +588,21 @@ function UI:NewSection(title)
                 BackgroundColor3 = toggleState and UI.Theme.Auto or UI.Theme.Off
             }):Play()
         end)
-        if not isEven then
-            section.ContentY = section.ContentY + 31
-        end
         table.insert(section.Buttons, btn)
+        -- Count the final partially-filled row too (odd feature counts).
+        -- Without this, item 7/9/11 is positioned outside the clipped content.
+        section.ContentY = math.ceil(#section.Buttons / 2) * 31
+        section.Content.Size = UDim2.new(1, 0, 0, section.ContentY)
         return btn
     end
     function section:CreateButton(text, callback)
-        local isEven = #section.Buttons % 2 == 0
+        -- Two-column grid: calculate row from the item index, not ContentY.
+        -- ContentY is total height and must only advance after every second item.
+        local itemIndex = #section.Buttons
+        local rowIndex = math.floor(itemIndex / 2)
+        local columnIndex = itemIndex % 2
         local btnSize = UDim2.new(0.50, 0, 0, 31)
-        local btnPosition
-        if isEven then
-            btnPosition = UDim2.new(0.50, 0, 0, section.ContentY)
-        else
-            btnPosition = UDim2.new(0, 0, 0, section.ContentY)
-        end
+        local btnPosition = UDim2.new(columnIndex * 0.50, 0, 0, rowIndex * 31)
         local btn = Instance.new("TextButton")
         btn.Name = "Button_" .. text
         btn.Size = btnSize
@@ -636,10 +637,11 @@ function UI:NewSection(title)
                 BackgroundColor3 = Color3.fromRGB(44, 44, 50)
             }):Play()
         end)
-        if not isEven then
-            section.ContentY = section.ContentY + 31
-        end
         table.insert(section.Buttons, btn)
+        -- Count the final partially-filled row too (odd feature counts).
+        -- Without this, item 7/9/11 is positioned outside the clipped content.
+        section.ContentY = math.ceil(#section.Buttons / 2) * 31
+        section.Content.Size = UDim2.new(1, 0, 0, section.ContentY)
         return btn
     end
     table.insert(self.Sections, section)
@@ -5355,6 +5357,10 @@ otherSection:CreateToggle("TP Grab", function(enabled)
 end)
 otherSection:CreateToggle("Evade", function(enabled)
     setRandomEscapeEnabled(enabled)
+end)
+-- Empty placeholder: reserves the second cell beside Evade for a future feature.
+-- This is intentionally a no-op button and does not start or change any behavior.
+otherSection:CreateButton("Empty", function()
 end)
 LocalPlayer.CharacterAdded:Connect(function(newCharacter)
     task.wait(0.5)
