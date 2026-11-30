@@ -3134,14 +3134,14 @@ local function CreateGrabPlayerUI()
         PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
     }, list)
 
-    -- Compact draggable floating control: silver translucent button, centered middle-finger icon,
-    -- and the dEnzCreator-purple double ring. The emoji includes its fingernail detail.
+    -- Fixed floating Grab control: black translucent circle, oversized silver gesture icon,
+    -- and dEnzCreator-purple double ring. Position is intentionally locked.
     local grabPurple = Color3.fromRGB(157, 105, 255)
     local floatingOuterRing = make("Frame", {
         Name = "FloatingGrabOuterPurpleRing", AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, -8, 0.24, 0), Size = UDim2.fromOffset(56, 56),
         BackgroundTransparency = 1, BorderSizePixel = 0,
-        ZIndex = 19, Active = true, Selectable = false,
+        ZIndex = 19, Active = false, Selectable = false,
     }, gui)
     round(floatingOuterRing, 28)
     make("UIStroke", {
@@ -3151,10 +3151,10 @@ local function CreateGrabPlayerUI()
     local floating = make("TextButton", {
         Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
-        BackgroundColor3 = Color3.fromRGB(192, 192, 192), BackgroundTransparency = 0.30,
+        BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.30,
         BorderSizePixel = 0, Text = "🖕",
-        TextColor3 = grabPurple, Font = Enum.Font.GothamBold,
-        TextSize = 27, AutoButtonColor = false, ZIndex = 20,
+        TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.GothamBlack,
+        TextSize = 43, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
     }, floatingOuterRing)
     round(floating, 25)
     make("UIStroke", {
@@ -3341,37 +3341,11 @@ local function CreateGrabPlayerUI()
     end
 
     track(refresh.Activated:Connect(refreshPlayers))
-    local ringDragging, ringDragMoved, ringDragStart, ringStartPosition = false, false, nil, nil
-    local function beginRingDrag(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            ringDragging, ringDragMoved = true, false
-            ringDragStart = input.Position
-            ringStartPosition = floatingOuterRing.Position
-            track(input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then ringDragging = false end
-            end))
-        end
-    end
-    track(floatingOuterRing.InputBegan:Connect(beginRingDrag))
-    track(floating.InputBegan:Connect(beginRingDrag))
-    track(UserInputService.InputChanged:Connect(function(input)
-        if ringDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - ringDragStart
-            if delta.Magnitude > 4 then ringDragMoved = true end
-            floatingOuterRing.Position = UDim2.new(
-                ringStartPosition.X.Scale, ringStartPosition.X.Offset + delta.X,
-                ringStartPosition.Y.Scale, ringStartPosition.Y.Offset + delta.Y
-            )
-        end
-    end))
-    track(floating.Activated:Connect(function()
-        if not ringDragMoved then executeOnce() end
-        ringDragMoved = false
-    end))
+    track(floating.Activated:Connect(executeOnce))
     track(close.Activated:Connect(function() panel.Visible = false; reopen.Visible = true end))
     track(reopen.Activated:Connect(function() panel.Visible = true; reopen.Visible = false end))
 
-    -- Drag the compact player panel by its header only. The EXEC button stays fixed.
+    -- The player panel header remains draggable; the floating EXEC button stays fixed.
     local dragging, dragStart, startPosition = false, nil, nil
     track(header.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
