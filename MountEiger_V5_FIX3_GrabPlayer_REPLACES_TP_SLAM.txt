@@ -3089,7 +3089,7 @@ local function CreateGrabPlayerUI()
     end
 
     local GUI_NAME = "dEnzCreator_GrabPlayer_MANUAL"
-    local FOLLOW_CLEARANCE = 1.0
+    local GRAB_RADIUS_GAP = 1.0 -- clear space between the two character body bounds
     local C = {
         bg = UI.Theme.Background,
         panel = UI.Theme.Background,
@@ -3288,12 +3288,21 @@ local function CreateGrabPlayerUI()
             setStatus("Grab event not found", C.warn); return
         end
 
-        local distance = (myRoot.Size.Z * 0.5) + (targetRoot.Size.Z * 0.5) + FOLLOW_CLEARANCE
-        local destination = targetRoot.Position - targetRoot.CFrame.LookVector * distance
+        -- 360-degree placement: choose a fresh horizontal angle on every press.
+        -- Keep a 1-stud clear gap between the projected body bounds, regardless of direction.
+        local angle = math.random() * (math.pi * 2)
+        local radial = Vector3.new(math.cos(angle), 0, math.sin(angle))
+        local function projectedHalfExtent(size, direction)
+            return (math.abs(direction.X) * size.X + math.abs(direction.Z) * size.Z) * 0.5
+        end
+        local bodyDistance = projectedHalfExtent(targetRoot.Size, radial)
+            + projectedHalfExtent(myRoot.Size, radial)
+            + GRAB_RADIUS_GAP
+        local destination = targetRoot.Position + radial * bodyDistance
         local targetFootY = targetRoot.Position.Y - targetHum.HipHeight - (targetRoot.Size.Y * 0.5)
         local myStandingHeight = myHum.HipHeight + (myRoot.Size.Y * 0.5)
         local desiredPosition = Vector3.new(destination.X, targetFootY + myStandingHeight, destination.Z)
-        local desiredCFrame = CFrame.lookAt(desiredPosition, desiredPosition + targetRoot.CFrame.LookVector, Vector3.yAxis)
+        local desiredCFrame = CFrame.lookAt(desiredPosition, targetRoot.Position, Vector3.yAxis)
         local pivotRelativeToRoot = myRoot.CFrame:ToObjectSpace(myChar:GetPivot())
         local desiredPivot = desiredCFrame * pivotRelativeToRoot
 
@@ -3301,7 +3310,7 @@ local function CreateGrabPlayerUI()
         local thisRun = runGeneration
         busy = true
         lastGrabAt = os.clock()
-        setStatus("Executing once on @" .. target.Name, C.on)
+        setStatus("360° positioning | @" .. target.Name, C.on)
         local moved, moveError = pcall(function() myChar:PivotTo(desiredPivot) end)
         if not moved then
             busy = false
@@ -3309,8 +3318,8 @@ local function CreateGrabPlayerUI()
             return
         end
 
-        -- One-shot action: teleport then send Grab immediately. No origin save,
-        -- return teleport, wait loop, follow loop, or automatic retry.
+        -- One-shot action: random 360° placement at a 1-stud body gap, then Grab.
+        -- No origin save, return teleport, wait loop, follow loop, or automatic retry.
         if thisRun ~= runGeneration or not gui.Parent then busy = false; return end
         local fired, fireError = pcall(function()
             if useRemote then
