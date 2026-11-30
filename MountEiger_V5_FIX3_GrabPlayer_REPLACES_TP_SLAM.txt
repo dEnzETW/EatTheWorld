@@ -3145,19 +3145,18 @@ local function CreateGrabPlayerUI()
     }, gui)
     round(floatingOuterRing, 28)
     make("UIStroke", {
-        Color = grabPurple, Thickness = 2, Transparency = 0.02,
+        Color = grabPurple, Thickness = 2, Transparency = 0.08,
     }, floatingOuterRing)
 
-    -- Dense, flush control: the black disc nearly touches the outer purple ring.
     local floating = make("TextButton", {
         Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(54, 54),
+        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
         BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.30,
         BorderSizePixel = 0, Text = "🖕",
-        TextColor3 = Color3.fromRGB(192, 192, 202), Font = Enum.Font.GothamBlack,
-        TextSize = 50, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
+        TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.GothamBlack,
+        TextSize = 43, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
     }, floatingOuterRing)
-    round(floating, 27)
+    round(floating, 25)
     make("UIStroke", {
         Color = grabPurple, Thickness = 2, Transparency = 0,
     }, floating)
@@ -5169,7 +5168,121 @@ LocalPlayer.CharacterAdded:Connect(function()
     end
 end)
 
+-- ================================================================
+-- dEnzCreator | RANDOM ESCAPE (Other)
+-- V2 adjustment: proximity trigger reduced from 12 studs to 0.5 stud per user request.
+-- Automatically relocates the local character when any other player
+-- gets close. Client-side movement is best-effort; server authority may
+-- correct or reject local teleports. Uses no remotes and does not alter
+-- Anti Void / Big Platform implementations.
+-- ================================================================
+local randomEscapeEnabled = false
+local randomEscapeConnection = nil
+local randomEscapeBusy = false
+local randomEscapeLastAt = 0
+local randomEscapeRecent = {}
+local RANDOM_ESCAPE_TRIGGER_DISTANCE = 0.5 -- trigger only when another player is within 0.5 stud
+local RANDOM_ESCAPE_COOLDOWN = 0.15
+local RANDOM_ESCAPE_MIN_RADIUS = 120
+local RANDOM_ESCAPE_MAX_RADIUS = 260
+local RANDOM_ESCAPE_RECENT_LIMIT = 6
+
+local function randomEscapeGetNearestPlayer(origin)
+    local nearestDistance, nearestPlayer = math.huge, nil
+    for _, candidate in ipairs(Players:GetPlayers()) do
+        if candidate ~= LocalPlayer then
+            local candidateCharacter = candidate.Character
+            local candidateRoot = candidateCharacter and candidateCharacter:FindFirstChild("HumanoidRootPart")
+            local candidateHumanoid = candidateCharacter and candidateCharacter:FindFirstChildOfClass("Humanoid")
+            if candidateRoot and candidateHumanoid and candidateHumanoid.Health > 0 then
+                local distance = (candidateRoot.Position - origin).Magnitude
+                if distance < nearestDistance then
+                    nearestDistance, nearestPlayer = distance, candidate
+                end
+            end
+        end
+    end
+    return nearestDistance, nearestPlayer
+end
+
+local function randomEscapeChooseDestination(origin)
+    for _ = 1, 12 do
+        local angle = math.random() * math.pi * 2
+        local radius = RANDOM_ESCAPE_MIN_RADIUS + math.random() * (RANDOM_ESCAPE_MAX_RADIUS - RANDOM_ESCAPE_MIN_RADIUS)
+        local offset = Vector3.new(math.cos(angle) * radius, math.random(8, 18), math.sin(angle) * radius)
+        local destination = origin + offset
+        local repeated = false
+        for _, previous in ipairs(randomEscapeRecent) do
+            if (previous - destination).Magnitude < 55 then
+                repeated = true
+                break
+            end
+        end
+        if not repeated then
+            table.insert(randomEscapeRecent, destination)
+            while #randomEscapeRecent > RANDOM_ESCAPE_RECENT_LIMIT do
+                table.remove(randomEscapeRecent, 1)
+            end
+            return destination
+        end
+    end
+    local angle = math.random() * math.pi * 2
+    local radius = RANDOM_ESCAPE_MAX_RADIUS
+    return origin + Vector3.new(math.cos(angle) * radius, 12, math.sin(angle) * radius)
+end
+
+local function randomEscapeStep()
+    if not randomEscapeEnabled or randomEscapeBusy then return end
+    local currentCharacter = LocalPlayer.Character
+    local currentRoot = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+    local currentHumanoid = currentCharacter and currentCharacter:FindFirstChildOfClass("Humanoid")
+    if not currentRoot or not currentHumanoid or currentHumanoid.Health <= 0 then return end
+
+    local nearestDistance = randomEscapeGetNearestPlayer(currentRoot.Position)
+    if nearestDistance > RANDOM_ESCAPE_TRIGGER_DISTANCE then return end
+    local now = os.clock()
+    if now - randomEscapeLastAt < RANDOM_ESCAPE_COOLDOWN then return end
+
+    randomEscapeBusy = true
+    randomEscapeLastAt = now
+    local destination = randomEscapeChooseDestination(currentRoot.Position)
+    local rotation = currentRoot.CFrame - currentRoot.Position
+    local ok, err = pcall(function()
+        currentCharacter:PivotTo(CFrame.new(destination) * rotation)
+    end)
+    if not ok then
+        warn("[dEnzCreator Random Escape] Teleport attempt failed: " .. tostring(err))
+    end
+    randomEscapeBusy = false
+end
+
+local function setRandomEscapeEnabled(enabled)
+    randomEscapeEnabled = enabled == true
+    if randomEscapeConnection then
+        randomEscapeConnection:Disconnect()
+        randomEscapeConnection = nil
+    end
+    randomEscapeBusy = false
+    randomEscapeLastAt = 0
+    table.clear(randomEscapeRecent)
+
+    if randomEscapeEnabled then
+        randomEscapeConnection = RunService.Heartbeat:Connect(function()
+            local ok, err = pcall(randomEscapeStep)
+            if not ok then
+                warn("[dEnzCreator Random Escape] Worker error: " .. tostring(err))
+            end
+        end)
+        Message("Random Escape", "ON — avoiding nearby players", 3)
+    else
+        Message("Random Escape", "OFF", 3)
+    end
+end
+
 local otherSection = mainUI:NewSection("Other")
+otherSection:CreateToggle("Random Escape", function(enabled)
+    setRandomEscapeEnabled(enabled)
+end)
 otherSection:CreateToggle("Platform", function(enabled)
     setPlatformEnabled(enabled)
 end)
@@ -5278,6 +5391,7 @@ local function dEnzCreatorShutdownPreviousInstance()
     flightEnabled = false
     skyWalkEnabled = false
     platformEnabled = false
+    randomEscapeEnabled = false
 
     config.autofarm = false
     config.autoCollectingCubes = false
@@ -5324,6 +5438,13 @@ local function dEnzCreatorShutdownPreviousInstance()
     if type(removeBigPlatform) == "function" then attempt("Platform", removeBigPlatform) end
     if type(restoreWallClipParts) == "function" then attempt("Wall Clip restore", restoreWallClipParts) end
     if type(clearFlightForces) == "function" then attempt("Flight forces", clearFlightForces) end
+
+    if randomEscapeConnection then
+        attempt("Random Escape", function()
+            randomEscapeConnection:Disconnect()
+            randomEscapeConnection = nil
+        end)
+    end
 
     -- Disconnect known long-lived connections owned by this script.
     local ownedConnections = {
