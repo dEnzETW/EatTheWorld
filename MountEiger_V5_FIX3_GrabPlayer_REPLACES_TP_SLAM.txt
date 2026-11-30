@@ -2,7 +2,7 @@
 -- Base: decoded MountEiger_SafetyGuard_V4_OBF_FIXED2.
 -- V5 update: Replace Instance; a new execution shuts down the prior registered instance.
 -- Integration: replaced TP Slam UI/process with manual GrabPlayer (130px, no follow/retry).
--- GrabPlayer update: saves the starting pivot and returns there 0.5s after the Grab trigger.
+-- GrabPlayer update: no origin save/return; one-shot teleport + fresh Grab trigger with short debounce.
 -- Header: dEnzCreator with collapse (-) and close (×) controls.
 -- Emergency Stop integration is intentionally omitted per user request.
 -- Original V2 and V4 source files remain untouched.
@@ -3134,7 +3134,9 @@ local function CreateGrabPlayerUI()
         PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
     }, list)
 
-    -- Compact draggable floating control: 50px button inside a 56px double purple ring.
+    -- Compact draggable floating control: silver translucent button, centered middle-finger icon,
+    -- and the dEnzCreator-purple double ring. The emoji includes its fingernail detail.
+    local grabPurple = Color3.fromRGB(157, 105, 255)
     local floatingOuterRing = make("Frame", {
         Name = "FloatingGrabOuterPurpleRing", AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, -8, 0.24, 0), Size = UDim2.fromOffset(56, 56),
@@ -3143,22 +3145,20 @@ local function CreateGrabPlayerUI()
     }, gui)
     round(floatingOuterRing, 28)
     make("UIStroke", {
-        Color = UI.Theme.BorderBright or UI.Theme.Border,
-        Thickness = 2, Transparency = 0.08,
+        Color = grabPurple, Thickness = 2, Transparency = 0.08,
     }, floatingOuterRing)
 
     local floating = make("TextButton", {
         Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
-        BackgroundColor3 = UI.Theme.Auto, BackgroundTransparency = 0.42,
-        BorderSizePixel = 0, Text = "GRAB",
-        TextColor3 = UI.Theme.Text, Font = Enum.Font.GothamBold,
-        TextSize = 9, AutoButtonColor = false, ZIndex = 20,
+        BackgroundColor3 = Color3.fromRGB(192, 192, 192), BackgroundTransparency = 0.30,
+        BorderSizePixel = 0, Text = "🖕",
+        TextColor3 = grabPurple, Font = Enum.Font.GothamBold,
+        TextSize = 27, AutoButtonColor = false, ZIndex = 20,
     }, floatingOuterRing)
     round(floating, 25)
     make("UIStroke", {
-        Color = UI.Theme.BorderBright or UI.Theme.Border,
-        Thickness = 2, Transparency = 0,
+        Color = grabPurple, Thickness = 2, Transparency = 0,
     }, floating)
 
     local reopen = make("TextButton", {
@@ -3172,7 +3172,8 @@ local function CreateGrabPlayerUI()
     local selectedTarget, rowButtons = nil, {}
     local busy = false
     local runGeneration = 0
-    local activeOriginPivot, activeCharacter = nil, nil
+    local lastGrabAt = 0
+    local GRAB_DEBOUNCE = 0.25
     local connections = {}
     local function track(connection)
         table.insert(connections, connection)
@@ -3206,7 +3207,11 @@ local function CreateGrabPlayerUI()
     end
 
     local function executeOnce()
-        if busy then setStatus("Please wait | action in progress", C.warn); return end
+        if busy then setStatus("Grab request is processing", C.warn); return end
+        if os.clock() - lastGrabAt < GRAB_DEBOUNCE then
+            setStatus("Short cooldown | select target again", C.warn)
+            return
+        end
         local target = selectedTarget
         if not target or target.Parent ~= Players then
             setStatus("Turn ON one player first", C.warn); return
@@ -3236,11 +3241,10 @@ local function CreateGrabPlayerUI()
         local pivotRelativeToRoot = myRoot.CFrame:ToObjectSpace(myChar:GetPivot())
         local desiredPivot = desiredCFrame * pivotRelativeToRoot
 
-        local originPivot = myChar:GetPivot()
         runGeneration += 1
         local thisRun = runGeneration
-        activeOriginPivot, activeCharacter = originPivot, myChar
         busy = true
+        lastGrabAt = os.clock()
         setStatus("Executing once on @" .. target.Name, C.on)
         local moved, moveError = pcall(function() myChar:PivotTo(desiredPivot) end)
         if not moved then
@@ -3249,31 +3253,22 @@ local function CreateGrabPlayerUI()
             return
         end
 
-        -- One manual action: teleport, then immediately send Grab. No follow/retry.
+        -- One-shot action: teleport then send Grab immediately. No origin save,
+        -- return teleport, wait loop, follow loop, or automatic retry.
+        if thisRun ~= runGeneration or not gui.Parent then busy = false; return end
         local fired, fireError = pcall(function()
-            if useRemote then remoteGrab:FireServer(false, false, true)
-            else localGrab:Fire() end
-        end)
-
-        -- Allow the Grab animation one second; OFF invalidates this pending return.
-        if fired then task.wait(1) end
-        if thisRun ~= runGeneration or not gui.Parent then return end
-        local returned, returnError = pcall(function()
-            if LocalPlayer.Character == myChar and myChar.Parent then
-                myChar:PivotTo(originPivot)
+            if useRemote then
+                remoteGrab:FireServer(false, false, true)
             else
-                error("Character changed before return")
+                localGrab:Fire()
             end
         end)
-        activeOriginPivot, activeCharacter = nil, nil
         busy = false
-        if not returned then
-            setStatus("Return to origin failed: " .. tostring(returnError), C.warn)
-        elseif fired then
+        if fired then
             local path = useRemote and "Character.Events RemoteEvent" or "LocalEvents BindableEvent fallback"
-            setStatus("Grab sent | Returned to origin | @" .. target.Name .. " (" .. path .. ")", useRemote and C.on or C.warn)
+            setStatus("Grab sent | @" .. target.Name .. " (" .. path .. ")", useRemote and C.on or C.warn)
         else
-            setStatus("Grab trigger failed; returned to origin: " .. tostring(fireError), C.warn)
+            setStatus("Grab trigger failed: " .. tostring(fireError), C.warn)
         end
     end
 
@@ -3398,10 +3393,6 @@ local function CreateGrabPlayerUI()
     track(gui.Destroying:Connect(function()
         runGeneration += 1
         busy = false
-        if activeOriginPivot and activeCharacter and LocalPlayer.Character == activeCharacter and activeCharacter.Parent then
-            pcall(function() activeCharacter:PivotTo(activeOriginPivot) end)
-        end
-        activeOriginPivot, activeCharacter = nil, nil
         selectedTarget = nil
         for _, connection in ipairs(connections) do
             if connection and connection.Connected then pcall(function() connection:Disconnect() end) end
