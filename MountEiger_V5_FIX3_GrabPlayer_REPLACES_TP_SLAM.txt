@@ -138,7 +138,7 @@ local config = {
     autoeat = false,
     keepUnanchor = false,
     antiFallEnabled = false,
-    slippageEliminationEnabled = false,
+    escapeEnabled = false,
     gravityLockEnabled = false,
     platformEnabled = false
 }
@@ -313,25 +313,15 @@ function UI:NewWindow(title)
             warn("[dEnzCreator] Close aborted: cleanup handler is not ready.")
         end
     end))
-    -- Scrollable content area: keeps the compact panel usable when more
-    -- sections/features are added, instead of stretching beyond the screen.
-    self.ContentContainer = Instance.new("ScrollingFrame")
+    self.ContentContainer = Instance.new("Frame")
     self.ContentContainer.Name = "ContentContainer"
     self.ContentContainer.Size = UDim2.new(1, 0, 1, -40)
     self.ContentContainer.Position = UDim2.new(0, 0, 0, 40)
     self.ContentContainer.BackgroundTransparency = 1
-    self.ContentContainer.BorderSizePixel = 0
-    self.ContentContainer.ClipsDescendants = true
-    self.ContentContainer.ScrollingDirection = Enum.ScrollingDirection.Y
-    self.ContentContainer.ScrollingEnabled = true
-    self.ContentContainer.Active = true
-    self.ContentContainer.ScrollBarThickness = 3
-    self.ContentContainer.ScrollBarImageColor3 = UI.Theme.Border
-    self.ContentContainer.CanvasSize = UDim2.new(0, 0, 0, 0)
-    self.ContentContainer.AutomaticCanvasSize = Enum.AutomaticSize.None
+    self.ContentContainer.ClipsDescendants = false
     self.ContentContainer.Parent = self.Window
     self.MenuContainer = Instance.new("Frame")
-    self.MenuContainer.Size = UDim2.new(1, 0, 0, 0)
+    self.MenuContainer.Size = UDim2.new(1, 0, 1, 0)
     self.MenuContainer.BackgroundTransparency = 1
     self.MenuContainer.ClipsDescendants = false
     self.MenuContainer.Parent = self.ContentContainer
@@ -344,21 +334,6 @@ function UI:NewWindow(title)
     self.CurrentY = 0
     return self
 end
-function UI:UpdatePanelHeight()
-    local camera = Workspace.CurrentCamera
-    local viewportHeight = camera and camera.ViewportSize.Y or 700
-    local maxWindowHeight = math.max(190, math.floor(viewportHeight * 0.48))
-    local desiredHeight = math.max(150, 40 + self.CurrentY + 12)
-    local newHeight = math.min(desiredHeight, maxWindowHeight)
-    local panelWidth = self.Window.Size.X.Offset
-    TweenService:Create(self.Window, TweenInfo.new(0.18), {
-        Size = UDim2.new(0, panelWidth, 0, newHeight)
-    }):Play()
-    self.ContentContainer.Size = UDim2.new(1, 0, 1, -40)
-    self.MenuContainer.Size = UDim2.new(1, 0, 0, self.CurrentY)
-    self.ContentContainer.CanvasSize = UDim2.new(0, 0, 0, self.CurrentY)
-end
-
 function UI:MakeDraggable()
     local dragging = false
     local dragStart = Vector2.new()
@@ -416,9 +391,13 @@ function UI:ToggleCollapse()
             currentOffset = currentOffset + 36
             self.CurrentY = self.CurrentY + 36
         end
-        self.MenuContainer.Size = UDim2.new(1, 0, 0, self.CurrentY)
-        self:UpdatePanelHeight()
+        local newHeight = math.max(150, 40 + self.CurrentY + 20) -- 40 is the title bar height; 20 is the bottom margin
+        TweenService:Create(self.Window, TweenInfo.new(0.2), {
+            Size = UDim2.new(0, 150, 0, newHeight)
+        }):Play()
         self.CollapseBtn.Text = "-"
+        self.MenuContainer.Size = UDim2.new(1, 0, 1, 0)
+        self.ContentContainer.Size = UDim2.new(1, 0, 1, -40)
         for _, section in ipairs(self.Sections) do
             section.Frame.Visible = true
             section.Content.Visible = true
@@ -508,22 +487,15 @@ function UI:NewSection(title)
     section.ContentY = 0
     self.CurrentY = self.CurrentY + 36
     self.MenuContainer.Size = UDim2.new(1, 0, 0, self.CurrentY)
-    self.ContentContainer.CanvasSize = UDim2.new(0, 0, 0, self.CurrentY)
     section.Frame.Visible = true
     section.Content.Visible = true
-    self:UpdatePanelHeight()
+    local newHeight = math.max(150, 40 + self.CurrentY + 20) -- 40 is the title bar height; 20 is the bottom margin
+    TweenService:Create(self.Window, TweenInfo.new(0.2), {
+        Size = UDim2.new(0, 150, 0, newHeight)
+    }):Play()
+    self.ContentContainer.Size = UDim2.new(1, 0, 1, -40)
     section.ToggleBtn.MouseButton1Click:Connect(function()
-        local willExpand = not section.IsExpanded
-        if willExpand then
-            for _, otherSection in ipairs(self.Sections) do
-                if otherSection ~= section and otherSection.IsExpanded then
-                    otherSection.IsExpanded = false
-                    otherSection.ToggleBtn.Text = "+"
-                    otherSection.Content.Size = UDim2.new(1, 0, 0, 0)
-                end
-            end
-        end
-        section.IsExpanded = willExpand
+        section.IsExpanded = not section.IsExpanded
         if section.IsExpanded then
             section.ToggleBtn.Text = "-"
             TweenService:Create(section.Content, TweenInfo.new(0.2), {
@@ -546,23 +518,26 @@ function UI:NewSection(title)
                 currentOffset = currentOffset + sec.ContentY
             end
         end
-        self.MenuContainer.Size = UDim2.new(1, 0, 0, currentOffset)
-        self.CurrentY = currentOffset
-        self.ContentContainer.CanvasPosition = Vector2.new(0, 0)
-        self:UpdatePanelHeight()
+        self.MenuContainer.Size = UDim2.new(1, 0, 1, 0)
+        local newHeight = math.max(150, 40 + self.CurrentY + 20) -- 40 is the title bar height; 20 is the bottom margin
+        TweenService:Create(self.Window, TweenInfo.new(0.2), {
+            Size = UDim2.new(0, 150, 0, newHeight)
+        }):Play()
+        self.ContentContainer.Size = UDim2.new(1, 0, 1, -40)
         for _, sec in ipairs(self.Sections) do
             sec.Frame.Visible = true
             sec.Content.Visible = true
         end
     end)
     function section:CreateToggle(text, callback)
-        -- Two-column grid: calculate row from the item index, not ContentY.
-        -- ContentY is total height and must only advance after every second item.
-        local itemIndex = #section.Buttons
-        local rowIndex = math.floor(itemIndex / 2)
-        local columnIndex = itemIndex % 2
+        local isEven = #section.Buttons % 2 == 0
         local btnSize = UDim2.new(0.50, 0, 0, 31)
-        local btnPosition = UDim2.new(columnIndex * 0.50, 0, 0, rowIndex * 31)
+        local btnPosition
+        if isEven then
+            btnPosition = UDim2.new(0.50, 0, 0, section.ContentY)
+        else
+            btnPosition = UDim2.new(0, 0, 0, section.ContentY)
+        end
         local btn = Instance.new("TextButton")
         btn.Name = "ToggleBtn_" .. text
         btn.Size = btnSize
@@ -599,21 +574,21 @@ function UI:NewSection(title)
                 BackgroundColor3 = toggleState and UI.Theme.Auto or UI.Theme.Off
             }):Play()
         end)
+        if not isEven then
+            section.ContentY = section.ContentY + 31
+        end
         table.insert(section.Buttons, btn)
-        -- Count the final partially-filled row too (odd feature counts).
-        -- Without this, item 7/9/11 is positioned outside the clipped content.
-        section.ContentY = math.ceil(#section.Buttons / 2) * 31
-        section.Content.Size = UDim2.new(1, 0, 0, section.ContentY)
         return btn
     end
     function section:CreateButton(text, callback)
-        -- Two-column grid: calculate row from the item index, not ContentY.
-        -- ContentY is total height and must only advance after every second item.
-        local itemIndex = #section.Buttons
-        local rowIndex = math.floor(itemIndex / 2)
-        local columnIndex = itemIndex % 2
+        local isEven = #section.Buttons % 2 == 0
         local btnSize = UDim2.new(0.50, 0, 0, 31)
-        local btnPosition = UDim2.new(columnIndex * 0.50, 0, 0, rowIndex * 31)
+        local btnPosition
+        if isEven then
+            btnPosition = UDim2.new(0.50, 0, 0, section.ContentY)
+        else
+            btnPosition = UDim2.new(0, 0, 0, section.ContentY)
+        end
         local btn = Instance.new("TextButton")
         btn.Name = "Button_" .. text
         btn.Size = btnSize
@@ -648,11 +623,10 @@ function UI:NewSection(title)
                 BackgroundColor3 = Color3.fromRGB(44, 44, 50)
             }):Play()
         end)
+        if not isEven then
+            section.ContentY = section.ContentY + 31
+        end
         table.insert(section.Buttons, btn)
-        -- Count the final partially-filled row too (odd feature counts).
-        -- Without this, item 7/9/11 is positioned outside the clipped content.
-        section.ContentY = math.ceil(#section.Buttons / 2) * 31
-        section.Content.Size = UDim2.new(1, 0, 0, section.ContentY)
         return btn
     end
     table.insert(self.Sections, section)
@@ -710,11 +684,17 @@ local antiFallConnection = nil
 local farmMoving = config.farmMoving
 local showMap = config.showMap
 local autoeat = config.autoeat
-local slippageEliminationEnabled = config.slippageEliminationEnabled
-local slippageConnection = nil
-local currentVelocity = Vector3.new(0, 0, 0)
-local ACCELERATION = 0.2
-local DECELERATION = 0.15
+-- ESCAPE: react only when another player is extremely close.
+local escapeEnabled = config.escapeEnabled == true
+local escapeConnection = nil
+local escapeBusy = false
+local escapeLastAt = 0
+local escapeRecentPositions = {}
+local ESCAPE_TRIGGER_DISTANCE = 0.5
+local ESCAPE_COOLDOWN = 0.15
+local ESCAPE_MIN_RADIUS = 120
+local ESCAPE_MAX_RADIUS = 260
+local ESCAPE_RECENT_LIMIT = 6
 local gravityLockEnabled = config.gravityLockEnabled
 local gravityLockConnection = nil
 local grabPlayerUI = nil
@@ -2270,41 +2250,91 @@ local function loadAndRunPlayerDataScript()
     showPlayerData()
     Message("View Player Data", "Data loaded successfully", 2)
 end
--- No Slip
-local function toggleSlippageElimination(enabled)
-    if enabled then
-        if slippageConnection then
-            slippageConnection:Disconnect()
-            slippageConnection = nil
-        end
-        slippageEliminationEnabled = true
-        slippageConnection = game:GetService("RunService").RenderStepped:Connect(function()
-            if not slippageEliminationEnabled then return end
-            local character = LocalPlayer.Character
-            if not character then return end
-            local humanoid = character:FindFirstChildOfClass("Humanoid")
-            local rootPart = character:FindFirstChild("HumanoidRootPart")
-            if not humanoid or not rootPart then return end
-            local moveDirection = humanoid.MoveDirection
-            local maxSpeed = humanoid.WalkSpeed
-            local targetVelocity = moveDirection * maxSpeed
-            if moveDirection.Magnitude > 0 then
-                currentVelocity = currentVelocity:Lerp(targetVelocity, ACCELERATION)
-            else
-                currentVelocity = currentVelocity:Lerp(Vector3.new(0, 0, 0), DECELERATION)
+-- ESCAPE
+-- Replaces the retired movement feature in the same Character slot.
+local function chooseEscapePosition(origin)
+    local chosen = nil
+    for _ = 1, 16 do
+        local angle = math.random() * math.pi * 2
+        local radius = ESCAPE_MIN_RADIUS + math.random() * (ESCAPE_MAX_RADIUS - ESCAPE_MIN_RADIUS)
+        local candidate = origin + Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
+        local isRecent = false
+        for _, previous in ipairs(escapeRecentPositions) do
+            if (candidate - previous).Magnitude < 45 then
+                isRecent = true
+                break
             end
-            local rootVelocity = rootPart.Velocity
-            rootPart.Velocity = Vector3.new(currentVelocity.X, rootVelocity.Y, currentVelocity.Z)
-        end)
-        Message("No Slip", "No Slip enabled", 2)
-    else
-        -- CloseNo Slip
-        slippageEliminationEnabled = false
-        if slippageConnection then
-            slippageConnection:Disconnect()
-            slippageConnection = nil
         end
-        Message("No Slip", "No Slip disabled", 2)
+        if not isRecent then
+            chosen = candidate
+            break
+        end
+    end
+    chosen = chosen or (origin + Vector3.new(ESCAPE_MAX_RADIUS, 0, 0))
+    table.insert(escapeRecentPositions, chosen)
+    while #escapeRecentPositions > ESCAPE_RECENT_LIMIT do
+        table.remove(escapeRecentPositions, 1)
+    end
+    return chosen
+end
+
+local function escapeStep()
+    if not escapeEnabled or escapeBusy then return end
+    local now = os.clock()
+    if now - escapeLastAt < ESCAPE_COOLDOWN then return end
+
+    local character = LocalPlayer.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if not root or not humanoid or humanoid.Health <= 0 then return end
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local otherCharacter = player.Character
+            local otherRoot = otherCharacter and otherCharacter:FindFirstChild("HumanoidRootPart")
+            local otherHumanoid = otherCharacter and otherCharacter:FindFirstChildOfClass("Humanoid")
+            if otherRoot and otherHumanoid and otherHumanoid.Health > 0
+                and (otherRoot.Position - root.Position).Magnitude <= ESCAPE_TRIGGER_DISTANCE then
+                escapeBusy = true
+                escapeLastAt = now
+                local destination = chooseEscapePosition(root.Position)
+                local rotation = root.CFrame - root.Position
+                local ok, err = pcall(function()
+                    character:PivotTo(CFrame.new(destination) * rotation)
+                end)
+                if not ok then
+                    warn("[dEnzCreator ESCAPE] Teleport attempt failed: " .. tostring(err))
+                end
+                escapeBusy = false
+                return
+            end
+        end
+    end
+end
+
+local function setEscapeEnabled(enabled)
+    escapeEnabled = enabled == true
+    config.escapeEnabled = escapeEnabled
+    if escapeConnection then
+        escapeConnection:Disconnect()
+        escapeConnection = nil
+    end
+    escapeBusy = false
+    escapeLastAt = 0
+    table.clear(escapeRecentPositions)
+    autoSaveConfig()
+
+    if escapeEnabled then
+        escapeConnection = RunService.Heartbeat:Connect(function()
+            local ok, err = pcall(escapeStep)
+            if not ok then
+                escapeBusy = false
+                warn("[dEnzCreator ESCAPE] Worker error: " .. tostring(err))
+            end
+        end)
+        Message("ESCAPE", "ON — avoiding nearby players", 3)
+    else
+        Message("ESCAPE", "OFF", 3)
     end
 end
 -- Gravity Lock
@@ -4431,10 +4461,8 @@ autoSection:CreateToggle("Auto Eat", function(enabled)
     end)
 end)
 local figureSection = mainUI:NewSection("Character")
-figureSection:CreateToggle("No Slip", function(enabled)
-    toggleSlippageElimination(enabled)
-    config.slippageEliminationEnabled = enabled
-    autoSaveConfig()
+figureSection:CreateToggle("ESCAPE", function(enabled)
+    setEscapeEnabled(enabled)
 end)
 -- ANTI ANCHOR (GELUT): unanchor every BasePart inside the local character.
 -- The RenderStepped connection is explicitly disconnected when switched OFF.
@@ -5194,117 +5222,6 @@ LocalPlayer.CharacterAdded:Connect(function()
     end
 end)
 
--- ================================================================
--- dEnzCreator | EVADE (Other)
--- V2 adjustment: proximity trigger reduced from 12 studs to 0.5 stud per user request.
--- Automatically relocates the local character when any other player
--- gets close. Client-side movement is best-effort; server authority may
--- correct or reject local teleports. Uses no remotes and does not alter
--- Anti Void / Big Platform implementations.
--- ================================================================
-local randomEscapeEnabled = false
-local randomEscapeConnection = nil
-local randomEscapeBusy = false
-local randomEscapeLastAt = 0
-local randomEscapeRecent = {}
-local RANDOM_ESCAPE_TRIGGER_DISTANCE = 0.5 -- trigger only when another player is within 0.5 stud
-local RANDOM_ESCAPE_COOLDOWN = 0.15
-local RANDOM_ESCAPE_MIN_RADIUS = 120
-local RANDOM_ESCAPE_MAX_RADIUS = 260
-local RANDOM_ESCAPE_RECENT_LIMIT = 6
-
-local function randomEscapeGetNearestPlayer(origin)
-    local nearestDistance, nearestPlayer = math.huge, nil
-    for _, candidate in ipairs(Players:GetPlayers()) do
-        if candidate ~= LocalPlayer then
-            local candidateCharacter = candidate.Character
-            local candidateRoot = candidateCharacter and candidateCharacter:FindFirstChild("HumanoidRootPart")
-            local candidateHumanoid = candidateCharacter and candidateCharacter:FindFirstChildOfClass("Humanoid")
-            if candidateRoot and candidateHumanoid and candidateHumanoid.Health > 0 then
-                local distance = (candidateRoot.Position - origin).Magnitude
-                if distance < nearestDistance then
-                    nearestDistance, nearestPlayer = distance, candidate
-                end
-            end
-        end
-    end
-    return nearestDistance, nearestPlayer
-end
-
-local function randomEscapeChooseDestination(origin)
-    for _ = 1, 12 do
-        local angle = math.random() * math.pi * 2
-        local radius = RANDOM_ESCAPE_MIN_RADIUS + math.random() * (RANDOM_ESCAPE_MAX_RADIUS - RANDOM_ESCAPE_MIN_RADIUS)
-        local offset = Vector3.new(math.cos(angle) * radius, math.random(8, 18), math.sin(angle) * radius)
-        local destination = origin + offset
-        local repeated = false
-        for _, previous in ipairs(randomEscapeRecent) do
-            if (previous - destination).Magnitude < 55 then
-                repeated = true
-                break
-            end
-        end
-        if not repeated then
-            table.insert(randomEscapeRecent, destination)
-            while #randomEscapeRecent > RANDOM_ESCAPE_RECENT_LIMIT do
-                table.remove(randomEscapeRecent, 1)
-            end
-            return destination
-        end
-    end
-    local angle = math.random() * math.pi * 2
-    local radius = RANDOM_ESCAPE_MAX_RADIUS
-    return origin + Vector3.new(math.cos(angle) * radius, 12, math.sin(angle) * radius)
-end
-
-local function randomEscapeStep()
-    if not randomEscapeEnabled or randomEscapeBusy then return end
-    local currentCharacter = LocalPlayer.Character
-    local currentRoot = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
-    local currentHumanoid = currentCharacter and currentCharacter:FindFirstChildOfClass("Humanoid")
-    if not currentRoot or not currentHumanoid or currentHumanoid.Health <= 0 then return end
-
-    local nearestDistance = randomEscapeGetNearestPlayer(currentRoot.Position)
-    if nearestDistance > RANDOM_ESCAPE_TRIGGER_DISTANCE then return end
-    local now = os.clock()
-    if now - randomEscapeLastAt < RANDOM_ESCAPE_COOLDOWN then return end
-
-    randomEscapeBusy = true
-    randomEscapeLastAt = now
-    local destination = randomEscapeChooseDestination(currentRoot.Position)
-    local rotation = currentRoot.CFrame - currentRoot.Position
-    local ok, err = pcall(function()
-        currentCharacter:PivotTo(CFrame.new(destination) * rotation)
-    end)
-    if not ok then
-        warn("[dEnzCreator Evade] Teleport attempt failed: " .. tostring(err))
-    end
-    randomEscapeBusy = false
-end
-
-local function setRandomEscapeEnabled(enabled)
-    randomEscapeEnabled = enabled == true
-    if randomEscapeConnection then
-        randomEscapeConnection:Disconnect()
-        randomEscapeConnection = nil
-    end
-    randomEscapeBusy = false
-    randomEscapeLastAt = 0
-    table.clear(randomEscapeRecent)
-
-    if randomEscapeEnabled then
-        randomEscapeConnection = RunService.Heartbeat:Connect(function()
-            local ok, err = pcall(randomEscapeStep)
-            if not ok then
-                warn("[dEnzCreator Evade] Worker error: " .. tostring(err))
-            end
-        end)
-        Message("Evade", "ON — avoiding nearby players", 3)
-    else
-        Message("Evade", "OFF", 3)
-    end
-end
-
 local otherSection = mainUI:NewSection("Other")
 otherSection:CreateToggle("Platform", function(enabled)
     setPlatformEnabled(enabled)
@@ -5366,13 +5283,6 @@ otherSection:CreateToggle("TP Grab", function(enabled)
         end
     end
 end)
-otherSection:CreateToggle("Evade", function(enabled)
-    setRandomEscapeEnabled(enabled)
-end)
--- Empty placeholder: reserves the second cell beside Evade for a future feature.
--- This is intentionally a no-op button and does not start or change any behavior.
-otherSection:CreateButton("Empty", function()
-end)
 LocalPlayer.CharacterAdded:Connect(function(newCharacter)
     task.wait(0.5)
     if antiFallEnabled then
@@ -5414,14 +5324,13 @@ local function dEnzCreatorShutdownPreviousInstance()
     continuousGrabEnabled = false
     antiAnchorEnabled = false
     antiFallEnabled = false
-    slippageEliminationEnabled = false
+    escapeEnabled = false
     gravityLockEnabled = false
     runSpeedEnabled = false
     wallClipEnabled = false
     flightEnabled = false
     skyWalkEnabled = false
     platformEnabled = false
-    randomEscapeEnabled = false
 
     config.autofarm = false
     config.autoCollectingCubes = false
@@ -5430,15 +5339,15 @@ local function dEnzCreatorShutdownPreviousInstance()
     config.farmMoving = false
     config.keepUnanchor = false
     config.antiFallEnabled = false
-    config.slippageEliminationEnabled = false
+    config.escapeEnabled = false
     config.gravityLockEnabled = false
     config.platformEnabled = false
 
     -- Feature-specific cleanup routines.
     if type(disconnectActionPack) == "function" then attempt("Action Pack", disconnectActionPack) end
     if type(stopAntiFall) == "function" then attempt("Anti Fall", stopAntiFall) end
-    if type(toggleSlippageElimination) == "function" then
-        attempt("No Slip", function() toggleSlippageElimination(false) end)
+    if type(setEscapeEnabled) == "function" then
+        attempt("ESCAPE", function() setEscapeEnabled(false) end)
     end
     if type(toggleGravityLock) == "function" then
         attempt("Gravity Lock", function() toggleGravityLock(false) end)
@@ -5469,18 +5378,11 @@ local function dEnzCreatorShutdownPreviousInstance()
     if type(restoreWallClipParts) == "function" then attempt("Wall Clip restore", restoreWallClipParts) end
     if type(clearFlightForces) == "function" then attempt("Flight forces", clearFlightForces) end
 
-    if randomEscapeConnection then
-        attempt("Evade", function()
-            randomEscapeConnection:Disconnect()
-            randomEscapeConnection = nil
-        end)
-    end
-
     -- Disconnect known long-lived connections owned by this script.
     local ownedConnections = {
         cubeLootHeartbeatConnection, cubeLootAddedConnection, cubeLootRemovingConnection,
         candyLootAddedConnection, candyLootRemovingConnection, antiAnchorConnection,
-        antiFallConnection, slippageConnection, gravityLockConnection,
+        antiFallConnection, escapeConnection, gravityLockConnection,
         runSpeedConnection, wallClipConnection, skyWalkHeartbeat, continuousGrabConnection
     }
     for index, connection in ipairs(ownedConnections) do
