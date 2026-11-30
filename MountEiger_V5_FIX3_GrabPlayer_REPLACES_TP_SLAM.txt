@@ -768,16 +768,51 @@ local function getRespawnPosition()
         return Vector3.new(0, 40, 0), 0
     end
 end
+-- Action Pack owns every external connection and can be fully stopped.
+local actionPackEnabled = false
+local actionPackGeneration = 0
+local actionPackGui = nil
+local actionPackConnections = {}
+local actionPackInputConnection = nil
+local function disconnectActionPack()
+    actionPackEnabled = false
+    actionPackGeneration += 1
+    local ContextActionService = game:GetService("ContextActionService")
+    pcall(function() ContextActionService:UnbindCoreAction("Emote Menu") end)
+    if actionPackInputConnection then
+        pcall(function() actionPackInputConnection:Disconnect() end)
+        actionPackInputConnection = nil
+    end
+    for _, connection in ipairs(actionPackConnections) do
+        if connection and connection.Connected then
+            pcall(function() connection:Disconnect() end)
+        end
+    end
+    table.clear(actionPackConnections)
+    if actionPackGui then
+        pcall(function() actionPackGui:Destroy() end)
+        actionPackGui = nil
+    else
+        pcall(function()
+            local old = game:GetService("CoreGui"):FindFirstChild("Emotes")
+            if old then old:Destroy() end
+        end)
+    end
+end
+
 local function loadCustomEmotes()
+    if actionPackEnabled then return end
+    disconnectActionPack()
+    actionPackEnabled = true
+    actionPackGeneration += 1
+    local thisGeneration = actionPackGeneration
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Wait!",
         Text = "Please Wait, it just loading the button",
         Duration = 15
     })
-    if game:GetService("CoreGui"):FindFirstChild("Emotes") then
-        game:GetService("CoreGui"):FindFirstChild("Emotes"):Destroy()
-    end
-    wait(1)
+    task.wait(0.15)
+    if not actionPackEnabled or thisGeneration ~= actionPackGeneration then return end
     local ContextActionService = game:GetService("ContextActionService")
     local HttpService = game:GetService("HttpService")
     local GuiService = game:GetService("GuiService")
@@ -795,6 +830,7 @@ local function loadCustomEmotes()
     ScreenGui.DisplayOrder = 2
     ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     ScreenGui.Enabled = true
+    actionPackGui = ScreenGui
     local BackFrame = Instance.new("Frame")
     BackFrame.Size = UDim2.new(0.9, 0, 0.5, 0)
     BackFrame.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -924,7 +960,7 @@ local function loadCustomEmotes()
     CloseButton.Parent = BackFrame
     Corner:Clone().Parent = CloseButton
     CloseButton.MouseButton1Click:Connect(function()
-        ScreenGui:Destroy()
+        disconnectActionPack()
     end)
     local SearchBar = Instance.new("TextBox")
     SearchBar.BorderSizePixel = 0
@@ -971,36 +1007,40 @@ local function loadCustomEmotes()
         2001,
         Enum.KeyCode.Comma
     )
-    local inputConnect
-    ScreenGui:GetPropertyChangedSignal("Enabled"):Connect(function()
+    table.insert(actionPackConnections, ScreenGui:GetPropertyChangedSignal("Enabled"):Connect(function()
         if BackFrame.Visible == false then
             EmoteName.Text = "Select an Emote"
             SearchBar.Text = ""
             GuiService:SetEmotesMenuOpen(false)
-            inputConnect = UserInputService.InputBegan:Connect(function(input, processed)
+            actionPackInputConnection = UserInputService.InputBegan:Connect(function(input, processed)
                 if not processed and input.UserInputType == Enum.UserInputType.MouseButton1 then
                     BackFrame.Visible = false
                     Open.Text = "Open"
                 end
             end)
         else
-            if inputConnect then
-                inputConnect:Disconnect()
+            if actionPackInputConnection then
+                actionPackInputConnection:Disconnect()
+                actionPackInputConnection = nil
             end
         end
-    end)
-    GuiService.EmotesMenuOpenChanged:Connect(function(isOpen)
+    end))
+    table.insert(actionPackConnections, GuiService.EmotesMenuOpenChanged:Connect(function(isOpen)
         if isOpen then
             BackFrame.Visible = false
             Open.Text = "Open"
         end
-    end)
-    GuiService.MenuOpened:Connect(function()
+    end))
+    table.insert(actionPackConnections, GuiService.MenuOpened:Connect(function()
         BackFrame.Visible = false
         Open.Text = "Open"
-    end)
+    end))
     if not game:IsLoaded() then
         game.Loaded:Wait()
+    end
+    if not actionPackEnabled or thisGeneration ~= actionPackGeneration then
+        pcall(function() ScreenGui:Destroy() end)
+        return
     end
     local SynV3 = syn and DrawingImmediate
     if (not is_sirhurt_closure) and (not SynV3) and (syn and syn.protect_gui) then
@@ -1940,6 +1980,7 @@ addEmote("Dab-Classic", 10293847566547, 39, "Aug 08, 2025")
         writefile("FavoritedEmotes.txt", HttpService:JSONEncode(FavoritedEmotes))
     end
     local function CharacterAdded(Character)
+        if not actionPackEnabled or thisGeneration ~= actionPackGeneration then return end
         for _, v in pairs(Frame:GetChildren()) do
             if not v:IsA("UIGridLayout") then
                 v:Destroy()
@@ -1947,6 +1988,7 @@ addEmote("Dab-Classic", 10293847566547, 39, "Aug 08, 2025")
         end
         local Humanoid = WaitForChildOfClass(Character, "Humanoid")
         local Description = Humanoid:WaitForChild("HumanoidDescription", 5) or Instance.new("HumanoidDescription", Humanoid)
+        if not actionPackEnabled or thisGeneration ~= actionPackGeneration then return end
         local randomButton = Instance.new("TextButton")
         local ratio = Instance.new("UIAspectRatioConstraint")
         ratio.AspectType = Enum.AspectType.ScaleWithParentSize
@@ -1971,6 +2013,7 @@ addEmote("Dab-Classic", 10293847566547, 39, "Aug 08, 2025")
         end)
         randomButton.Parent = Frame
         for i, Emote in pairs(Emotes) do
+            if not actionPackEnabled or thisGeneration ~= actionPackGeneration then return end
             pcall(function()
                 Description:AddEmote(Emote.name, Emote.id)
             end)
@@ -2053,10 +2096,18 @@ addEmote("Dab-Classic", 10293847566547, 39, "Aug 08, 2025")
     if LocalPlayer.Character then
         CharacterAdded(LocalPlayer.Character)
     end
-    LocalPlayer.CharacterAdded:Connect(CharacterAdded)
-    wait(1)
-    if game.CoreGui:FindFirstChild("Emotes") then
-        game.CoreGui.Emotes.Enabled = true
+    table.insert(actionPackConnections, LocalPlayer.CharacterAdded:Connect(function(newCharacter)
+        if actionPackEnabled and thisGeneration == actionPackGeneration then
+            CharacterAdded(newCharacter)
+        end
+    end))
+    task.wait(0.15)
+    if not actionPackEnabled or thisGeneration ~= actionPackGeneration then
+        pcall(function() ScreenGui:Destroy() end)
+        return
+    end
+    if actionPackGui and actionPackGui.Parent then
+        actionPackGui.Enabled = true
     end
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Done!",
@@ -3083,35 +3134,31 @@ local function CreateGrabPlayerUI()
         PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
     }, list)
 
-    -- Outer signature ring: a second purple outline outside the button.
-    -- It is centered on the button and remains non-interactive.
+    -- Compact draggable floating control: 50px button inside a 56px double purple ring.
     local floatingOuterRing = make("Frame", {
         Name = "FloatingGrabOuterPurpleRing", AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -6, 0.24, -4), Size = UDim2.fromOffset(66, 66),
+        Position = UDim2.new(1, -8, 0.24, 0), Size = UDim2.fromOffset(56, 56),
         BackgroundTransparency = 1, BorderSizePixel = 0,
-        ZIndex = 19, Active = false, Selectable = false,
+        ZIndex = 19, Active = true, Selectable = false,
     }, gui)
-    round(floatingOuterRing, 33)
+    round(floatingOuterRing, 28)
     make("UIStroke", {
         Color = UI.Theme.BorderBright or UI.Theme.Border,
         Thickness = 2, Transparency = 0.08,
     }, floatingOuterRing)
 
-    -- Fixed floating GRAB control: transparent dEnzCreator theme, no drag handlers.
     local floating = make("TextButton", {
-        Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -10, 0.24, 0), Size = UDim2.fromOffset(58, 58),
-        BackgroundColor3 = UI.Theme.Auto, BackgroundTransparency = 0.38,
+        Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
+        BackgroundColor3 = UI.Theme.Auto, BackgroundTransparency = 0.42,
         BorderSizePixel = 0, Text = "GRAB",
         TextColor3 = UI.Theme.Text, Font = Enum.Font.GothamBold,
-        TextSize = 10, AutoButtonColor = false, ZIndex = 20,
-    }, gui)
-    round(floating, 29)
-    -- Strong purple dEnzCreator signature outline around the transparent GRAB button.
+        TextSize = 9, AutoButtonColor = false, ZIndex = 20,
+    }, floatingOuterRing)
+    round(floating, 25)
     make("UIStroke", {
         Color = UI.Theme.BorderBright or UI.Theme.Border,
-        Thickness = 2.5,
-        Transparency = 0,
+        Thickness = 2, Transparency = 0,
     }, floating)
 
     local reopen = make("TextButton", {
@@ -3124,6 +3171,8 @@ local function CreateGrabPlayerUI()
 
     local selectedTarget, rowButtons = nil, {}
     local busy = false
+    local runGeneration = 0
+    local activeOriginPivot, activeCharacter = nil, nil
     local connections = {}
     local function track(connection)
         table.insert(connections, connection)
@@ -3188,6 +3237,9 @@ local function CreateGrabPlayerUI()
         local desiredPivot = desiredCFrame * pivotRelativeToRoot
 
         local originPivot = myChar:GetPivot()
+        runGeneration += 1
+        local thisRun = runGeneration
+        activeOriginPivot, activeCharacter = originPivot, myChar
         busy = true
         setStatus("Executing once on @" .. target.Name, C.on)
         local moved, moveError = pcall(function() myChar:PivotTo(desiredPivot) end)
@@ -3203,8 +3255,9 @@ local function CreateGrabPlayerUI()
             else localGrab:Fire() end
         end)
 
-        -- Return to the exact starting pivot after the Grab trigger has had time to process.
-        if fired then task.wait(0.5) end
+        -- Allow the Grab animation one second; OFF invalidates this pending return.
+        if fired then task.wait(1) end
+        if thisRun ~= runGeneration or not gui.Parent then return end
         local returned, returnError = pcall(function()
             if LocalPlayer.Character == myChar and myChar.Parent then
                 myChar:PivotTo(originPivot)
@@ -3212,6 +3265,7 @@ local function CreateGrabPlayerUI()
                 error("Character changed before return")
             end
         end)
+        activeOriginPivot, activeCharacter = nil, nil
         busy = false
         if not returned then
             setStatus("Return to origin failed: " .. tostring(returnError), C.warn)
@@ -3292,7 +3346,33 @@ local function CreateGrabPlayerUI()
     end
 
     track(refresh.Activated:Connect(refreshPlayers))
-    track(floating.Activated:Connect(executeOnce))
+    local ringDragging, ringDragMoved, ringDragStart, ringStartPosition = false, false, nil, nil
+    local function beginRingDrag(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            ringDragging, ringDragMoved = true, false
+            ringDragStart = input.Position
+            ringStartPosition = floatingOuterRing.Position
+            track(input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then ringDragging = false end
+            end))
+        end
+    end
+    track(floatingOuterRing.InputBegan:Connect(beginRingDrag))
+    track(floating.InputBegan:Connect(beginRingDrag))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if ringDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - ringDragStart
+            if delta.Magnitude > 4 then ringDragMoved = true end
+            floatingOuterRing.Position = UDim2.new(
+                ringStartPosition.X.Scale, ringStartPosition.X.Offset + delta.X,
+                ringStartPosition.Y.Scale, ringStartPosition.Y.Offset + delta.Y
+            )
+        end
+    end))
+    track(floating.Activated:Connect(function()
+        if not ringDragMoved then executeOnce() end
+        ringDragMoved = false
+    end))
     track(close.Activated:Connect(function() panel.Visible = false; reopen.Visible = true end))
     track(reopen.Activated:Connect(function() panel.Visible = true; reopen.Visible = false end))
 
@@ -3316,7 +3396,13 @@ local function CreateGrabPlayerUI()
         end
     end))
     track(gui.Destroying:Connect(function()
+        runGeneration += 1
         busy = false
+        if activeOriginPivot and activeCharacter and LocalPlayer.Character == activeCharacter and activeCharacter.Parent then
+            pcall(function() activeCharacter:PivotTo(activeOriginPivot) end)
+        end
+        activeOriginPivot, activeCharacter = nil, nil
+        selectedTarget = nil
         for _, connection in ipairs(connections) do
             if connection and connection.Connected then pcall(function() connection:Disconnect() end) end
         end
@@ -3328,12 +3414,13 @@ local function CreateGrabPlayerUI()
     return gui
 end
 
-local function ToggleGrabPlayerUI()
-    if not grabPlayerUI then
-        CreateGrabPlayerUI()
-    else
-        grabPlayerUI:Destroy()
+local function ToggleGrabPlayerUI(enabled)
+    if enabled then
+        if not grabPlayerUI then CreateGrabPlayerUI() end
+    elseif grabPlayerUI then
+        local oldGui = grabPlayerUI
         grabPlayerUI = nil
+        pcall(function() oldGui:Destroy() end)
     end
 end
 local function ragdollCharacter()
@@ -4754,7 +4841,11 @@ figureSection:CreateToggle("ESP", function(enabled)
     setPlayerESPEnabled(enabled)
 end)
 figureSection:CreateToggle("Action Pack", function(enabled)
-    loadCustomEmotes()
+    if enabled then
+        loadCustomEmotes()
+    else
+        disconnectActionPack()
+    end
     for _, btn in ipairs(figureSection.Buttons) do
         if btn.Name == "ToggleBtn_Action Pack" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
@@ -5148,7 +5239,7 @@ otherSection:CreateToggle("View Data", function(enabled)
     end
 end)
 otherSection:CreateToggle("GrabPlayer", function(enabled)
-    ToggleGrabPlayerUI()
+    ToggleGrabPlayerUI(enabled)
     for _, btn in ipairs(otherSection.Buttons) do
         if btn.Name == "ToggleBtn_GrabPlayer" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
@@ -5234,6 +5325,7 @@ local function dEnzCreatorShutdownPreviousInstance()
     config.platformEnabled = false
 
     -- Feature-specific cleanup routines.
+    if type(disconnectActionPack) == "function" then attempt("Action Pack", disconnectActionPack) end
     if type(stopAntiFall) == "function" then attempt("Anti Fall", stopAntiFall) end
     if type(toggleSlippageElimination) == "function" then
         attempt("No Slip", function() toggleSlippageElimination(false) end)
