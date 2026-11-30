@@ -1,5144 +1,1060 @@
--- MountEiger dEnzCreator Safety Guard V5 — UPDATED
--- Base: decoded MountEiger_SafetyGuard_V4_OBF_FIXED2.
--- V5 update: Replace Instance; a new execution shuts down the prior registered instance.
--- Header: dEnzCreator with collapse (-) and close (×) controls.
--- Emergency Stop integration is intentionally omitted per user request.
--- Original V2 and V4 source files remain untouched.
-
--- MountEiger Safety Guard V4 changelog:
--- 1) Reworked AutoFarm lifecycle cleanup into an idempotent cleanup path.
--- 2) Tracks/disconnects Heartbeat, Humanoid.Died, CharacterAdded and CharacterRemoving connections.
--- 3) Uses bounded character-component waits and generation checks to reject stale respawns.
--- 4) Restores the original Enabled states of LocalChunkManager and Animate.
--- 5) Restores Map/Chunks to their original parent references, not an assumed Workspace parent.
--- 6) Protects Heartbeat work and worker cleanup from runtime errors; preserves existing farm logic/timers.
--- 7) Leaves UI, ESP cadence and remote/event behavior from V3 unchanged.
--- Base: MountEiger_SafetyGuard_V3.txt. Original master remains untouched.
-
--- MountEiger Safety Guard V2 changelog:
--- 1) ESP polling no longer runs permanently while ESP is OFF.
--- 2) Existing ESP ON/OFF toggle starts and invalidates the update loop.
--- 3) Fixed 1.5-second refresh interval while enabled; no randomized timing.
--- 4) Generation token prevents duplicate loops during rapid ON/OFF toggles.
--- 5) ESP cards are disabled immediately when toggled OFF.
--- Base: MountEiger_SafetyGuard_V1.txt. Original master remains untouched.
-
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local VirtualUser = game:GetService("VirtualUser")
-local CoreGui = game:GetService("CoreGui")
-local RunService = game:GetService("RunService")
-local Workspace = game:GetService("Workspace")
-local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
--- ===================== Whitelist System =====================
---==================================================
--- dEnzCreator | REMOTE WHITELIST GATE
---==================================================
-local WHITELIST_URL =
-    "https://raw.githubusercontent.com/dEnzETW/EatTheWorld/refs/heads/main/WhiteList.lua"
-
-local whitelistOK, whitelistResult = pcall(function()
-    local source = game:HttpGet(WHITELIST_URL)
-    assert(type(source) == "string" and #source > 0, "Whitelist file kosong")
-    local chunk, compileError = loadstring(source)
-    assert(chunk, compileError or "Whitelist compile gagal")
-    return chunk()
-end)
-
-if not whitelistOK or whitelistResult ~= true then
-    warn("[dEnzCreator] WHITELIST DENIED / LOAD FAILED")
-    pcall(function()
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "dEnzCreator",
-            Text = "Whitelist gagal atau akses ditolak.",
-            Duration = 5
-        })
-    end)
-    return
-end
-
-
--- ================================================================
--- dEnzCreator | REPLACE INSTANCE GUARD
--- A new execution asks the previous V5 instance to shut down first.
--- Legacy V5 instances without a registered shutdown handler are not
--- force-killed: a clean executor restart is required for first upgrade.
--- ================================================================
-local executionEnvironment = _G
-if type(getgenv) == "function" then
-    local envOK, sharedEnv = pcall(getgenv)
-    if envOK and type(sharedEnv) == "table" then
-        executionEnvironment = sharedEnv
-    end
-end
-
-local INSTANCE_KEY = "__DENZCREATOR_MOUNTEIGER_V5_ACTIVE_INSTANCE"
-local LEGACY_LOCK_KEY = "__DENZCREATOR_MOUNTEIGER_V5_EXECUTION_LOCK"
-local previousInstance = executionEnvironment[INSTANCE_KEY]
-
-if type(previousInstance) == "table" then
-    if type(previousInstance.shutdown) ~= "function" then
-        warn("[dEnzCreator] Previous instance is still starting or has no cleanup handler. Restart the executor once before using Replace Instance.")
-        pcall(function()
-            game:GetService("StarterGui"):SetCore("SendNotification", {
-                Title = "dEnzCreator",
-                Text = "Instance lama belum memiliki cleanup handler. Restart executor sekali untuk migrasi V5.",
-                Duration = 6
-            })
-        end)
-        return
-    end
-
-    local shutdownOK, shutdownResult = pcall(previousInstance.shutdown)
-    if not shutdownOK or shutdownResult ~= true then
-        warn("[dEnzCreator] Replace Instance aborted: previous cleanup did not confirm success.")
-        pcall(function()
-            game:GetService("StarterGui"):SetCore("SendNotification", {
-                Title = "dEnzCreator",
-                Text = "Cleanup instance lama gagal. Eksekusi baru dibatalkan.",
-                Duration = 6
-            })
-        end)
-        return
-    end
-    executionEnvironment[INSTANCE_KEY] = nil
-    executionEnvironment[LEGACY_LOCK_KEY] = nil
-elseif executionEnvironment[LEGACY_LOCK_KEY] == true then
-    -- Older V5 used a permanent boolean lock and had no global cleanup
-    -- callback. Do not pretend that destroying its GUI stops its workers.
-    warn("[dEnzCreator] Legacy V5 instance detected without a cleanup handler. Restart the executor once before upgrading.")
-    pcall(function()
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "dEnzCreator",
-            Text = "Versi V5 lama tidak punya cleanup handler. Restart executor sekali untuk upgrade aman.",
-            Duration = 6
-        })
-    end)
-    return
-end
-
-local currentInstance = { status = "starting", shutdown = nil }
-executionEnvironment[INSTANCE_KEY] = currentInstance
-executionEnvironment[LEGACY_LOCK_KEY] = true
-
-local Events = ReplicatedStorage:WaitForChild("Events")
-local LocalPlayer = Players.LocalPlayer
-local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
-configPath = LocalPlayer.Name .. "_chi_chi_world_config.json"
--- ===================== Configuration Manager =====================
-local config = {
-    autofarm = false,
-    autoCollectingCubes = false,
-    autoClaimRewards = false,
-    farmMoving = false,
-    showMap = false,
-    autoeat = false,
-    keepUnanchor = false,
-    antiFallEnabled = false,
-    slippageEliminationEnabled = false,
-    gravityLockEnabled = false,
-    platformEnabled = false
-}
-local function saveConfig()
-    local HttpService = game:GetService("HttpService")
-    local configData = HttpService:JSONEncode(config)
-    local configFolder = LocalPlayer.PlayerGui:FindFirstChild("ChiChiWorldConfig")
-    if not configFolder then
-        configFolder = Instance.new("Folder")
-        configFolder.Name = "ChiChiWorldConfig"
-        configFolder.Parent = LocalPlayer.PlayerGui
-    end
-    local configFile = configFolder:FindFirstChild(configPath)
-    if not configFile then
-        configFile = Instance.new("StringValue")
-        configFile.Name = configPath
-        configFile.Parent = configFolder
-    end
-    configFile.Value = configData
-    print("[Configuration Manager] Configuration saved")
-end
-local function loadConfig()
-    local HttpService = game:GetService("HttpService")
-    local configFolder = LocalPlayer.PlayerGui:FindFirstChild("ChiChiWorldConfig")
-    if configFolder then
-        local configFile = configFolder:FindFirstChild(configPath)
-        if configFile and configFile.Value ~= "" then
-            local success, configData = pcall(function()
-                return HttpService:JSONDecode(configFile.Value)
-            end)
-            if success and configData then
-                for key, value in pairs(configData) do
-                    if config[key] ~= nil then
-                        config[key] = value
-                    end
-                end
-                print("[Configuration Manager] Configuration loaded")
-                return true
-            end
-        end
-    end
-    print("[Configuration Manager] Config file not found; using defaults")
-    return false
-end
-local function autoSaveConfig()
-    saveConfig()
-end
-loadConfig()
-local UI = {}
-UI.__index = UI
-
--- Safety Guard V1: keep UI-owned connections in one lifecycle scope.
-function UI:TrackConnection(connection)
-    if typeof(connection) ~= "RBXScriptConnection" then
-        return connection
-    end
-    if self._destroyed then
-        connection:Disconnect()
-        return connection
-    end
-    self._connections = self._connections or {}
-    table.insert(self._connections, connection)
-    return connection
-end
-
-function UI:CleanupConnections()
-    if self._destroyed then return end
-    self._destroyed = true
-    for _, connection in ipairs(self._connections or {}) do
-        if connection and connection.Connected then
-            pcall(function() connection:Disconnect() end)
-        end
-    end
-    table.clear(self._connections or {})
-    pcall(function() UserInputService.MouseIconEnabled = true end)
-end
-
--- CANGCUD visual theme: dark navy surfaces with restrained purple borders.
-UI.Theme = {
-    Background = Color3.fromRGB(7, 10, 27),
-    Header = Color3.fromRGB(7, 10, 27),
-    Border = Color3.fromRGB(83, 99, 226),
-    BorderBright = Color3.fromRGB(83, 99, 226),
-    Text = Color3.fromRGB(245, 247, 255),
-    Muted = Color3.fromRGB(190, 197, 220),
-    Off = Color3.fromRGB(15, 20, 43),
-    Auto = Color3.fromRGB(17, 103, 190),
-    Player = Color3.fromRGB(88, 35, 177),
-    Other = Color3.fromRGB(48, 66, 103),
-    Row = Color3.fromRGB(17, 22, 48)
-}
-function UI:NewWindow(title)
-    local self = setmetatable({}, UI)
-    self._connections = {}
-    self._destroyed = false
-    self.MainGui = Instance.new("ScreenGui")
-    self.MainGui.Name = "ChiChiWorldUI"
-    self.MainGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    self.MainGui.ResetOnSpawn = false
-    self.MainGui.Parent = syn and CoreGui or PlayerGui
-    self:TrackConnection(self.MainGui.Destroying:Connect(function()
-        self:CleanupConnections()
-    end))
-    self.Window = Instance.new("Frame")
-    self.Window.Name = "MainWindow"
-    self.Window.Size = UDim2.new(0, 150, 0, 150)
-    self.Window.Position = UDim2.new(0.1, 0, 0.1, 0)
-    self.Window.BackgroundColor3 = UI.Theme.Background
-    self.Window.BackgroundTransparency = 0
-    self.Window.BorderSizePixel = 0
-    self.Window.ClipsDescendants = true
-    self.Window.Parent = self.MainGui
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 10)
-    corner.Parent = self.Window
-    local windowStroke = Instance.new("UIStroke")
-    windowStroke.Color = UI.Theme.Border
-    windowStroke.Thickness = 2
-    windowStroke.Parent = self.Window
-    self.TitleBar = Instance.new("Frame")
-    self.TitleBar.Name = "TitleBar"
-    self.TitleBar.Size = UDim2.new(1, 0, 0, 40)
-    self.TitleBar.BackgroundColor3 = UI.Theme.Header
-    self.TitleBar.Parent = self.Window
-    local titleCorner = Instance.new("UICorner")
-    titleCorner.CornerRadius = UDim.new(0, 8)
-    titleCorner.Parent = self.TitleBar
-    self.TitleText = Instance.new("TextLabel")
-    self.TitleText.Name = "TitleText"
-    self.TitleText.Size = UDim2.new(1, -66, 1, 0)
-    self.TitleText.Position = UDim2.new(0, 8, 0, 0)
-    self.TitleText.BackgroundTransparency = 1
-    self.TitleText.Text = title
-    self.TitleText.Font = Enum.Font.GothamBold
-    self.TitleText.TextSize = 14
-    self.TitleText.TextColor3 = UI.Theme.Text
-    self.TitleText.TextXAlignment = Enum.TextXAlignment.Left
-    self.TitleText.Parent = self.TitleBar
-    self.CollapseBtn = Instance.new("TextButton")
-    self.CollapseBtn.Name = "CollapseBtn"
-    self.CollapseBtn.Size = UDim2.new(0, 22, 1, 0)
-    self.CollapseBtn.Position = UDim2.new(1, -52, 0, 0)
-    self.CollapseBtn.BackgroundTransparency = 1
-    self.CollapseBtn.Text = "-"
-    self.CollapseBtn.Font = Enum.Font.GothamBold
-    self.CollapseBtn.TextSize = 16
-    self.CollapseBtn.TextColor3 = UI.Theme.Text
-    self.CollapseBtn.Parent = self.TitleBar
-    self.CloseBtn = Instance.new("TextButton")
-    self.CloseBtn.Name = "CloseBtn"
-    self.CloseBtn.Size = UDim2.new(0, 22, 1, 0)
-    self.CloseBtn.Position = UDim2.new(1, -22, 0, 0)
-    self.CloseBtn.BackgroundTransparency = 1
-    self.CloseBtn.Text = "×"
-    self.CloseBtn.Font = Enum.Font.GothamBold
-    self.CloseBtn.TextSize = 18
-    self.CloseBtn.TextColor3 = UI.Theme.Text
-    self.CloseBtn.Parent = self.TitleBar
-    self:TrackConnection(self.CloseBtn.MouseButton1Click:Connect(function()
-        if self._destroyed then return end
-
-        -- Closing the main panel is a full shutdown, not just GUI destruction.
-        -- The shutdown callback is registered after initialization and is
-        -- available by the time the user can click this button.
-        local shutdownFn = currentInstance and currentInstance.shutdown
-        if type(shutdownFn) == "function" then
-            local ok, result = pcall(shutdownFn)
-            if not ok or result ~= true then
-                warn("[dEnzCreator] Close aborted: cleanup did not confirm success.")
-            end
-        else
-            warn("[dEnzCreator] Close aborted: cleanup handler is not ready.")
-        end
-    end))
-    self.ContentContainer = Instance.new("Frame")
-    self.ContentContainer.Name = "ContentContainer"
-    self.ContentContainer.Size = UDim2.new(1, 0, 1, -40)
-    self.ContentContainer.Position = UDim2.new(0, 0, 0, 40)
-    self.ContentContainer.BackgroundTransparency = 1
-    self.ContentContainer.ClipsDescendants = false
-    self.ContentContainer.Parent = self.Window
-    self.MenuContainer = Instance.new("Frame")
-    self.MenuContainer.Size = UDim2.new(1, 0, 1, 0)
-    self.MenuContainer.BackgroundTransparency = 1
-    self.MenuContainer.ClipsDescendants = false
-    self.MenuContainer.Parent = self.ContentContainer
-    self:MakeDraggable()
-    self.IsCollapsed = false
-    self:TrackConnection(self.CollapseBtn.MouseButton1Click:Connect(function()
-        if not self._destroyed then self:ToggleCollapse() end
-    end))
-    self.Sections = {}
-    self.CurrentY = 0
-    return self
-end
-function UI:MakeDraggable()
-    local dragging = false
-    local dragStart = Vector2.new()
-    local startPos = UDim2.new()
-    self:TrackConnection(self.TitleBar.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = input.Position
-            startPos = self.Window.Position
-            UserInputService.MouseIconEnabled = false
-        end
-    end))
-    self:TrackConnection(UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-            self.Window.Position = UDim2.new(
-                startPos.X.Scale,
-                startPos.X.Offset + delta.X,
-                startPos.Y.Scale,
-                startPos.Y.Offset + delta.Y
-            )
-        end
-    end))
-    self:TrackConnection(UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-            UserInputService.MouseIconEnabled = true
-        end
-    end))
-end
-function UI:ToggleCollapse()
-    self.IsCollapsed = not self.IsCollapsed
-    if self.IsCollapsed then
-        for _, section in ipairs(self.Sections) do
-            if section.IsExpanded then
-                section.IsExpanded = false
-                section.ToggleBtn.Text = "+"
-                TweenService:Create(section.Content, TweenInfo.new(0.2), {
-                    Size = UDim2.new(1, 0, 0, 0)
-                }):Play()
-                self.CurrentY = self.CurrentY - section.ContentY
-            end
-        end
-        TweenService:Create(self.Window, TweenInfo.new(0.2), {
-            Size = UDim2.new(0, 150, 0, 40)
-        }):Play()
-        self.CollapseBtn.Text = "+"
-        self.ContentContainer.Visible = false
-    else
-        self.CurrentY = 0
-        local currentOffset = 0
-        for _, section in ipairs(self.Sections) do
-            section.Frame.Position = UDim2.new(0, 0, 0, currentOffset)
-            section.Content.Position = UDim2.new(0, 0, 0, currentOffset + 36)
-            currentOffset = currentOffset + 36
-            self.CurrentY = self.CurrentY + 36
-        end
-        local newHeight = math.max(150, 40 + self.CurrentY + 20) -- 40 is the title bar height; 20 is the bottom margin
-        TweenService:Create(self.Window, TweenInfo.new(0.2), {
-            Size = UDim2.new(0, 150, 0, newHeight)
-        }):Play()
-        self.CollapseBtn.Text = "-"
-        self.MenuContainer.Size = UDim2.new(1, 0, 1, 0)
-        self.ContentContainer.Size = UDim2.new(1, 0, 1, -40)
-        for _, section in ipairs(self.Sections) do
-            section.Frame.Visible = true
-            section.Content.Visible = true
-        end
-        task.wait(0.2)
-        self.ContentContainer.Visible = true
-    end
-end
-function UI:NewSection(title)
-    local section = {}
-    section.Title = title
-    section.Frame = Instance.new("Frame")
-    section.Frame.Size = UDim2.new(1, 0, 0, 36)
-    section.Frame.Position = UDim2.new(0, 0, 0, self.CurrentY)
-    local sectionColor = UI.Theme.Other
-    if title == "Auto" then
-        sectionColor = UI.Theme.Auto
-    elseif title == "Character" then
-        sectionColor = UI.Theme.Player
-    elseif title == "Other" then
-        sectionColor = UI.Theme.Other
-    end
-    section.Frame.BackgroundColor3 = sectionColor
-    section.Frame.Parent = self.MenuContainer
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 12)
-    corner.Parent = section.Frame
-    section.TitleText = Instance.new("TextLabel")
-    section.TitleText.Size = UDim2.new(1, -40, 1, 0)
-    section.TitleText.Position = UDim2.new(0, 10, 0, 0)
-    section.TitleText.BackgroundTransparency = 1
-    section.TitleText.Text = title
-    section.TitleText.Font = Enum.Font.GothamBold
-    section.TitleText.TextSize = 14
-    section.TitleText.TextColor3 = UI.Theme.Text
-    section.TitleText.TextXAlignment = Enum.TextXAlignment.Left
-    section.TitleText.Parent = section.Frame
-    section.TitleText.Active = true
-
-    -- Drag any folder title to move the complete panel; the + / - button remains clickable.
-    local sectionDragging = false
-    local sectionDragStart = Vector2.new()
-    local windowStart = self.Window.Position
-    self:TrackConnection(section.TitleText.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            sectionDragging = true
-            sectionDragStart = input.Position
-            windowStart = self.Window.Position
-        end
-    end))
-    self:TrackConnection(UserInputService.InputChanged:Connect(function(input)
-        if sectionDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - sectionDragStart
-            if math.abs(delta.X) + math.abs(delta.Y) > 4 then
-                self.Window.Position = UDim2.new(
-                    windowStart.X.Scale,
-                    windowStart.X.Offset + delta.X,
-                    windowStart.Y.Scale,
-                    windowStart.Y.Offset + delta.Y
-                )
-            end
-        end
-    end))
-    self:TrackConnection(UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            sectionDragging = false
-        end
-    end))
-
-    section.ToggleBtn = Instance.new("TextButton")
-    section.ToggleBtn.Size = UDim2.new(0, 40, 1, 0)
-    section.ToggleBtn.Position = UDim2.new(1, -40, 0, 0)
-    section.ToggleBtn.BackgroundTransparency = 1
-    section.ToggleBtn.Text = "+"
-    section.ToggleBtn.Font = Enum.Font.GothamBold
-    section.ToggleBtn.TextSize = 16
-    section.ToggleBtn.TextColor3 = UI.Theme.Text
-    section.ToggleBtn.Parent = section.Frame
-    section.Content = Instance.new("Frame")
-    section.Content.Size = UDim2.new(1, 0, 0, 0)
-    section.Content.Position = UDim2.new(0, 0, 0, self.CurrentY + 36)
-    section.Content.BackgroundTransparency = 1
-    section.Content.ClipsDescendants = true
-    section.Content.Parent = self.MenuContainer
-    section.IsExpanded = false
-    section.Buttons = {}
-    section.ContentY = 0
-    self.CurrentY = self.CurrentY + 36
-    self.MenuContainer.Size = UDim2.new(1, 0, 0, self.CurrentY)
-    section.Frame.Visible = true
-    section.Content.Visible = true
-    local newHeight = math.max(150, 40 + self.CurrentY + 20) -- 40 is the title bar height; 20 is the bottom margin
-    TweenService:Create(self.Window, TweenInfo.new(0.2), {
-        Size = UDim2.new(0, 150, 0, newHeight)
-    }):Play()
-    self.ContentContainer.Size = UDim2.new(1, 0, 1, -40)
-    section.ToggleBtn.MouseButton1Click:Connect(function()
-        section.IsExpanded = not section.IsExpanded
-        if section.IsExpanded then
-            section.ToggleBtn.Text = "-"
-            TweenService:Create(section.Content, TweenInfo.new(0.2), {
-                Size = UDim2.new(1, 0, 0, section.ContentY)
-            }):Play()
-            self.CurrentY = self.CurrentY + section.ContentY
-        else
-            section.ToggleBtn.Text = "+"
-            TweenService:Create(section.Content, TweenInfo.new(0.2), {
-                Size = UDim2.new(1, 0, 0, 0)
-            }):Play()
-            self.CurrentY = self.CurrentY - section.ContentY
-        end
-        local currentOffset = 0
-        for i, sec in ipairs(self.Sections) do
-            sec.Frame.Position = UDim2.new(0, 0, 0, currentOffset)
-            sec.Content.Position = UDim2.new(0, 0, 0, currentOffset + 36)
-            currentOffset = currentOffset + 36
-            if sec.IsExpanded then
-                currentOffset = currentOffset + sec.ContentY
-            end
-        end
-        self.MenuContainer.Size = UDim2.new(1, 0, 1, 0)
-        local newHeight = math.max(150, 40 + self.CurrentY + 20) -- 40 is the title bar height; 20 is the bottom margin
-        TweenService:Create(self.Window, TweenInfo.new(0.2), {
-            Size = UDim2.new(0, 150, 0, newHeight)
-        }):Play()
-        self.ContentContainer.Size = UDim2.new(1, 0, 1, -40)
-        for _, sec in ipairs(self.Sections) do
-            sec.Frame.Visible = true
-            sec.Content.Visible = true
-        end
-    end)
-    function section:CreateToggle(text, callback)
-        local isEven = #section.Buttons % 2 == 0
-        local btnSize = UDim2.new(0.50, 0, 0, 31)
-        local btnPosition
-        if isEven then
-            btnPosition = UDim2.new(0.50, 0, 0, section.ContentY)
-        else
-            btnPosition = UDim2.new(0, 0, 0, section.ContentY)
-        end
-        local btn = Instance.new("TextButton")
-        btn.Name = "ToggleBtn_" .. text
-        btn.Size = btnSize
-        btn.Position = btnPosition
-        btn.BackgroundColor3 = UI.Theme.Off
-        btn.BackgroundTransparency = 0
-        btn.Parent = section.Content
-        local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0, 7)
-        corner.Parent = btn
-        local btnText = Instance.new("TextLabel")
-        btnText.Size = UDim2.new(1, 0, 1, 0)
-        btnText.Position = UDim2.new(0, 0, 0, 0)
-        btnText.BackgroundTransparency = 1
-        btnText.Text = text
-        btnText.Font = Enum.Font.GothamMedium
-        btnText.TextSize = 14
-        btnText.TextColor3 = Color3.fromRGB(255, 255, 255)
-        btnText.TextXAlignment = Enum.TextXAlignment.Center
-        btnText.Parent = btn
-        local toggleState = false
-        btn.MouseButton1Click:Connect(function()
-            toggleState = not toggleState
-            btn.BackgroundColor3 = toggleState and UI.Theme.Auto or UI.Theme.Off
-            callback(toggleState)
-        end)
-        btn.MouseEnter:Connect(function()
-            TweenService:Create(btn, TweenInfo.new(0.1), {
-                BackgroundColor3 = toggleState and Color3.fromRGB(45, 165, 125) or UI.Theme.Row
-            }):Play()
-        end)
-        btn.MouseLeave:Connect(function()
-            TweenService:Create(btn, TweenInfo.new(0.1), {
-                BackgroundColor3 = toggleState and UI.Theme.Auto or UI.Theme.Off
-            }):Play()
-        end)
-        if not isEven then
-            section.ContentY = section.ContentY + 31
-        end
-        table.insert(section.Buttons, btn)
-        return btn
-    end
-    function section:CreateButton(text, callback)
-        local isEven = #section.Buttons % 2 == 0
-        local btnSize = UDim2.new(0.50, 0, 0, 31)
-        local btnPosition
-        if isEven then
-            btnPosition = UDim2.new(0.50, 0, 0, section.ContentY)
-        else
-            btnPosition = UDim2.new(0, 0, 0, section.ContentY)
-        end
-        local btn = Instance.new("TextButton")
-        btn.Name = "Button_" .. text
-        btn.Size = btnSize
-        btn.Position = btnPosition
-        btn.BackgroundColor3 = UI.Theme.Off
-        btn.BackgroundTransparency = 0
-        btn.Text = ""
-        btn.Parent = section.Content
-        local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0, 7)
-        corner.Parent = btn
-        local btnText = Instance.new("TextLabel")
-        btnText.Size = UDim2.new(1, 0, 1, 0)
-        btnText.Position = UDim2.new(0, 0, 0, 0)
-        btnText.BackgroundTransparency = 1
-        btnText.Text = text
-        btnText.Font = Enum.Font.GothamMedium
-        btnText.TextSize = 14
-        btnText.TextColor3 = Color3.fromRGB(255, 255, 255)
-        btnText.TextXAlignment = Enum.TextXAlignment.Center
-        btnText.Parent = btn
-        btn.MouseButton1Click:Connect(function()
-            callback()
-        end)
-        btn.MouseEnter:Connect(function()
-            TweenService:Create(btn, TweenInfo.new(0.1), {
-                BackgroundColor3 = Color3.fromRGB(54, 54, 60)
-            }):Play()
-        end)
-        btn.MouseLeave:Connect(function()
-            TweenService:Create(btn, TweenInfo.new(0.1), {
-                BackgroundColor3 = Color3.fromRGB(44, 44, 50)
-            }):Play()
-        end)
-        if not isEven then
-            section.ContentY = section.ContentY + 31
-        end
-        table.insert(section.Buttons, btn)
-        return btn
-    end
-    table.insert(self.Sections, section)
-    return section
-end
-function UI:Message(Title, Text, Time)
-    local notification = Instance.new("ScreenGui")
-    notification.Name = "Notification_" .. math.random(1000, 9999)
-    notification.Parent = syn and CoreGui or PlayerGui
-    local frame = Instance.new("Frame")
-    frame.Size = UDim2.new(0, 300, 0, 80)
-    frame.Position = UDim2.new(1, -310, 0, 10 + (#notification.Parent:GetChildren() * 90))
-    frame.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-    frame.Parent = notification
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 8)
-    corner.Parent = frame
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, 0, 0, 25)
-    title.BackgroundTransparency = 1
-    title.Text = Title
-    title.Font = Enum.Font.SourceSansBold
-    title.TextSize = 16
-    title.TextColor3 = Color3.fromRGB(255, 255, 255)
-    title.Parent = frame
-    local text = Instance.new("TextLabel")
-    text.Size = UDim2.new(1, 0, 1, -25)
-    text.Position = UDim2.new(0, 0, 0, 25)
-    text.BackgroundTransparency = 1
-    text.Text = Text
-    text.Font = Enum.Font.SourceSans
-    text.TextSize = 14
-    text.TextColor3 = Color3.fromRGB(200, 200, 200)
-    text.TextWrapped = true
-    text.Parent = frame
-    TweenService:Create(frame, TweenInfo.new(0.2), {
-        Transparency = 0
-    }):Play()
-    task.delay(Time or 3, function()
-        TweenService:Create(frame, TweenInfo.new(0.3), {
-            Transparency = 1
-        }):Play()
-        task.wait(0.3)
-        notification:Destroy()
-    end)
-end
-local autofarm = config.autofarm
-local autoCollectingCubes = config.autoCollectingCubes
-local autoClaimRewards = config.autoClaimRewards
-local autoClaimThread = nil
-local antiAnchorEnabled = config.keepUnanchor
-local antiAnchorConnection = nil
-local antiFallEnabled = config.antiFallEnabled
-local antiFallConnection = nil
-local farmMoving = config.farmMoving
-local showMap = config.showMap
-local autoeat = config.autoeat
-local slippageEliminationEnabled = config.slippageEliminationEnabled
-local slippageConnection = nil
-local currentVelocity = Vector3.new(0, 0, 0)
-local ACCELERATION = 0.2
-local DECELERATION = 0.15
-local gravityLockEnabled = config.gravityLockEnabled
-local gravityLockConnection = nil
-local teleportThrowUI = nil
-local teleportGrabUI = nil
-local teleportGrabStop = nil
-local teleportGrabCleanup = nil
-local continuousGrabEnabled = false
-local continuousGrabUI = nil
-local continuousGrabConnection = nil
-local ragdolled = false
-local createdAttachments = {}
-local createdConstraints = {}
-local disabledMotors = {}
-local ragdollGUI = nil
-local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-local characterGeneration = 0
-
-local function getLiveCharacterParts(targetPlayer)
-    targetPlayer = targetPlayer or LocalPlayer
-    local currentCharacter = targetPlayer.Character
-    if not currentCharacter or not currentCharacter.Parent then return nil, nil, nil end
-    local humanoid = currentCharacter:FindFirstChildOfClass("Humanoid")
-    local rootPart = currentCharacter:FindFirstChild("HumanoidRootPart")
-    if not humanoid or not rootPart or humanoid.Health <= 0 then
-        return nil, nil, nil
-    end
-    return currentCharacter, humanoid, rootPart
-end
-
-local function waitForLiveCharacter(targetPlayer, timeout)
-    targetPlayer = targetPlayer or LocalPlayer
-    local deadline = tick() + (timeout or 8)
-    repeat
-        local currentCharacter, humanoid, rootPart = getLiveCharacterParts(targetPlayer)
-        if currentCharacter then return currentCharacter, humanoid, rootPart end
-        task.wait(0.1)
-    until tick() >= deadline
-    return nil, nil, nil
-end
-
-if character then
-    character:WaitForChild("HumanoidRootPart", 8)
-end
-LocalPlayer.CharacterAdded:Connect(function(newCharacter)
-    characterGeneration += 1
-    character = newCharacter
-    newCharacter:WaitForChild("HumanoidRootPart", 8)
-end)
-LocalPlayer.CharacterRemoving:Connect(function(oldCharacter)
-    if character == oldCharacter then
-        characterGeneration += 1
-    end
-end)
--- Suppress feature ON/OFF popups while replacing an old instance.
--- These are cleanup operations, not user-initiated feature changes.
-local suppressFeatureNotifications = false
-
-local function Message(Title, Text, Time)
-    if suppressFeatureNotifications then
-        return
-    end
-    if mainUI then
-        mainUI:Message(Title, Text, Time)
-    else
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = Title,
-            Text = Text,
-            Duration = Time or 3
-        })
-    end
-end
-local function getRespawnPosition()
-    local baseplate = Workspace:FindFirstChild("Baseplate")
-    if baseplate then
-        return baseplate.Position + Vector3.new(0, 40, 0), baseplate.Position.Y
-    else
-        return Vector3.new(0, 40, 0), 0
-    end
-end
-local function loadCustomEmotes()
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Wait!",
-        Text = "Please Wait, it just loading the button",
-        Duration = 15
-    })
-    if game:GetService("CoreGui"):FindFirstChild("Emotes") then
-        game:GetService("CoreGui"):FindFirstChild("Emotes"):Destroy()
-    end
-    wait(1)
-    local ContextActionService = game:GetService("ContextActionService")
-    local HttpService = game:GetService("HttpService")
-    local GuiService = game:GetService("GuiService")
-    local CoreGui = game:GetService("CoreGui")
-    local MarketplaceService = game:GetService("MarketplaceService")
-    local Players = game:GetService("Players")
-    local StarterGui = game:GetService("StarterGui")
-    local UserInputService = game:GetService("UserInputService")
-    local LoadedEmotes, Emotes = {}, {}
-    local FavoriteOff = "rbxassetid://10651060677"
-    local FavoriteOn = "rbxassetid://10651061109"
-    local FavoritedEmotes = {}
-    local ScreenGui = Instance.new("ScreenGui")
-    ScreenGui.Name = "Emotes"
-    ScreenGui.DisplayOrder = 2
-    ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    ScreenGui.Enabled = true
-    local BackFrame = Instance.new("Frame")
-    BackFrame.Size = UDim2.new(0.9, 0, 0.5, 0)
-    BackFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-    BackFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
-    BackFrame.SizeConstraint = Enum.SizeConstraint.RelativeYY
-    BackFrame.BackgroundTransparency = 1
-    BackFrame.BorderSizePixel = 0
-    BackFrame.Parent = ScreenGui
-    local Open = Instance.new("TextButton")
-    Open.Name = "Open"
-    Open.Parent = ScreenGui
-    Open.Draggable = true
-    Open.Size = UDim2.new(0.05, 0, 0.114, 0)
-    Open.Position = UDim2.new(0.05, 0, 0.25, 0)
-    Open.Text = "Close"
-    Open.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-    Open.TextColor3 = Color3.fromRGB(255, 255, 255)
-    Open.TextScaled = true
-    Open.TextSize = 20
-    Open.Visible = true
-    Open.BackgroundTransparency = 0.5
-    local UICorner = Instance.new("UICorner")
-    UICorner.Name = "UICorner"
-    UICorner.Parent = Open
-    UICorner.CornerRadius = UDim.new(1, 0)
-    Open.MouseButton1Up:Connect(function()
-        if Open.Text == "Open" then
-            Open.Text = "Close"
-            BackFrame.Visible = true
-        elseif Open.Text == "Close" then
-            Open.Text = "Open"
-            BackFrame.Visible = false
-        end
-    end)
-    local EmoteName = Instance.new("TextLabel")
-    EmoteName.Name = "EmoteName"
-    EmoteName.TextScaled = true
-    EmoteName.AnchorPoint = Vector2.new(0.5, 0.5)
-    EmoteName.Position = UDim2.new(-0.1, 0, 0.5, 0)
-    EmoteName.Size = UDim2.new(0.2, 0, 0.2, 0)
-    EmoteName.SizeConstraint = Enum.SizeConstraint.RelativeYY
-    EmoteName.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
-    EmoteName.TextColor3 = Color3.new(1, 1, 1)
-    EmoteName.BorderSizePixel = 0
-    EmoteName.Parent = BackFrame
-    local Corner = Instance.new("UICorner")
-    Corner.Parent = EmoteName
-    local Loading = Instance.new("TextLabel", BackFrame)
-    Loading.AnchorPoint = Vector2.new(0.5, 0.5)
-    Loading.Text = "Loading.."
-    Loading.TextColor3 = Color3.new(1, 1, 1)
-    Loading.BackgroundColor3 = Color3.new(0, 0, 0)
-    Loading.TextScaled = true
-    Loading.BackgroundTransparency = 0.5
-    Loading.Size = UDim2.fromScale(0.2, 0.1)
-    Loading.Position = UDim2.fromScale(0.5, 0.2)
-    Corner:Clone().Parent = Loading
-    local Frame = Instance.new("ScrollingFrame")
-    Frame.Size = UDim2.new(1, 0, 1, 0)
-    Frame.CanvasSize = UDim2.new(0, 0, 0, 0)
-    Frame.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    Frame.ScrollingDirection = Enum.ScrollingDirection.Y
-    Frame.AnchorPoint = Vector2.new(0.5, 0.5)
-    Frame.Position = UDim2.new(0.5, 0, 0.5, 0)
-    Frame.BackgroundTransparency = 1
-    Frame.ScrollBarThickness = 5
-    Frame.BorderSizePixel = 0
-    Frame.Parent = BackFrame
-    Frame.MouseLeave:Connect(function()
-        EmoteName.Text = "Select an Emote"
-    end)
-    local Grid = Instance.new("UIGridLayout")
-    Grid.CellSize = UDim2.new(0.105, 0, 0, 0)
-    Grid.CellPadding = UDim2.new(0.006, 0, 0.006, 0)
-    Grid.SortOrder = Enum.SortOrder.LayoutOrder
-    Grid.Parent = Frame
-    local FavoritesFrame = Instance.new("Frame")
-    FavoritesFrame.Visible = false
-    FavoritesFrame.BorderSizePixel = 0
-    FavoritesFrame.Position = UDim2.new(1, 5, -0.125, 0)
-    FavoritesFrame.Size = UDim2.new(0.2, 0, 0, 0)
-    FavoritesFrame.AutomaticSize = Enum.AutomaticSize.Y
-    FavoritesFrame.BackgroundTransparency = 1
-    Corner:Clone().Parent = FavoritesFrame
-    FavoritesFrame.Parent = BackFrame
-    local FavoritesList = Instance.new("UIListLayout")
-    FavoritesList.Padding = UDim.new(0.02, 0)
-    FavoritesList.HorizontalAlignment = Enum.HorizontalAlignment.Center
-    FavoritesList.VerticalAlignment = Enum.VerticalAlignment.Top
-    FavoritesList.SortOrder = Enum.SortOrder.LayoutOrder
-    FavoritesList.Parent = FavoritesFrame
-    local function ToggleFavorites()
-        local showFavorites = not FavoritesFrame.Visible
-        FavoritesFrame.Visible = showFavorites
-        Open.Text = "Open"
-        for _, button in pairs(Frame:GetChildren()) do
-            if button:IsA("ImageButton") and button.Name ~= "Random" then
-                local emoteId = tonumber(button.Name)
-                local isFavorited = emoteId and table.find(FavoritedEmotes, emoteId)
-                button.Visible = not showFavorites or isFavorited
-            end
-        end
-    end
-    local FavoritesButton = Instance.new("TextButton")
-    FavoritesButton.BorderSizePixel = 0
-    FavoritesButton.AnchorPoint = Vector2.new(0.5, 0.5)
-    FavoritesButton.Position = UDim2.new(0.925, -5, -0.075, 0)
-    FavoritesButton.Size = UDim2.new(0.15, 0, 0.1, 0)
-    FavoritesButton.TextScaled = true
-    FavoritesButton.TextColor3 = Color3.new(1, 1, 1)
-    FavoritesButton.BackgroundColor3 = Color3.new(0, 0, 0)
-    FavoritesButton.BackgroundTransparency = 0.3
-    FavoritesButton.Text = "Favorites"
-    FavoritesButton.Parent = BackFrame
-    Corner:Clone().Parent = FavoritesButton
-    FavoritesButton.MouseButton1Click:Connect(ToggleFavorites)
-    local CloseButton = Instance.new("TextButton")
-    CloseButton.BorderSizePixel = 0
-    CloseButton.AnchorPoint = Vector2.new(0.5, 0.5)
-    CloseButton.Position = UDim2.new(0.075, 0, -0.075, 0)
-    CloseButton.Size = UDim2.new(0.15, 0, 0.1, 0)
-    CloseButton.TextScaled = true
-    CloseButton.TextColor3 = Color3.new(1, 1, 1)
-    CloseButton.BackgroundColor3 = Color3.new(0.5, 0, 0)
-    CloseButton.BackgroundTransparency = 0.3
-    CloseButton.Text = "Close"
-    CloseButton.Parent = BackFrame
-    Corner:Clone().Parent = CloseButton
-    CloseButton.MouseButton1Click:Connect(function()
-        ScreenGui:Destroy()
-    end)
-    local SearchBar = Instance.new("TextBox")
-    SearchBar.BorderSizePixel = 0
-    SearchBar.AnchorPoint = Vector2.new(0.5, 0.5)
-    SearchBar.Position = UDim2.new(0.5, 0, -0.075, 0)
-    SearchBar.Size = UDim2.new(0.55, 0, 0.1, 0)
-    SearchBar.TextScaled = true
-    SearchBar.PlaceholderText = "Search"
-    SearchBar.TextColor3 = Color3.new(1, 1, 1)
-    SearchBar.BackgroundColor3 = Color3.new(0, 0, 0)
-    SearchBar.BackgroundTransparency = 0.3
-    SearchBar.Parent = BackFrame
-    Corner:Clone().Parent = SearchBar
-    SearchBar:GetPropertyChangedSignal("Text"):Connect(function()
-        local text = SearchBar.Text:lower()
-        local buttons = Frame:GetChildren()
-        if text ~= text:sub(1, 50) then
-            SearchBar.Text = SearchBar.Text:sub(1, 50)
-            text = SearchBar.Text:lower()
-        end
-        for _, button in pairs(buttons) do
-            if button:IsA("GuiButton") then
-                local name = button:GetAttribute("name")
-                if name then
-                    if text == "" or name:lower():match(text) then
-                        button.Visible = true
-                    else
-                        button.Visible = false
-                    end
-                end
-            end
-        end
-    end)
-    local function openEmotesMenu(name, state, input)
-        if state == Enum.UserInputState.Begin then
-            BackFrame.Visible = not BackFrame.Visible
-            Open.Text = "Open"
-        end
-    end
-    ContextActionService:BindCoreActionAtPriority(
-        "Emote Menu",
-        openEmotesMenu,
-        true,
-        2001,
-        Enum.KeyCode.Comma
-    )
-    local inputConnect
-    ScreenGui:GetPropertyChangedSignal("Enabled"):Connect(function()
-        if BackFrame.Visible == false then
-            EmoteName.Text = "Select an Emote"
-            SearchBar.Text = ""
-            GuiService:SetEmotesMenuOpen(false)
-            inputConnect = UserInputService.InputBegan:Connect(function(input, processed)
-                if not processed and input.UserInputType == Enum.UserInputType.MouseButton1 then
-                    BackFrame.Visible = false
-                    Open.Text = "Open"
-                end
-            end)
-        else
-            if inputConnect then
-                inputConnect:Disconnect()
-            end
-        end
-    end)
-    GuiService.EmotesMenuOpenChanged:Connect(function(isOpen)
-        if isOpen then
-            BackFrame.Visible = false
-            Open.Text = "Open"
-        end
-    end)
-    GuiService.MenuOpened:Connect(function()
-        BackFrame.Visible = false
-        Open.Text = "Open"
-    end)
-    if not game:IsLoaded() then
-        game.Loaded:Wait()
-    end
-    local SynV3 = syn and DrawingImmediate
-    if (not is_sirhurt_closure) and (not SynV3) and (syn and syn.protect_gui) then
-        syn.protect_gui(ScreenGui)
-        ScreenGui.Parent = CoreGui
-    elseif get_hidden_gui or gethui then
-        local hiddenUI = get_hidden_gui or gethui
-        ScreenGui.Parent = hiddenUI()
-    else
-        ScreenGui.Parent = CoreGui
-    end
-    local function SendNotification(title, text)
-        if syn and syn.toast_notification then
-            syn.toast_notification({
-                Type = ToastType.Error,
-                Title = title,
-                Content = text
-            })
-        else
-            StarterGui:SetCore("SendNotification", {
-                Title = title,
-                Text = text
-            })
-        end
-    end
-    local LocalPlayer = Players.LocalPlayer
-    local function PlayEmote(name, id)
-        BackFrame.Visible = false
-        Open.Text = "Open"
-        SearchBar.Text = ""
-        local Character = LocalPlayer.Character
-        if not Character then return end
-        local Humanoid = Character:FindFirstChildOfClass("Humanoid")
-        local Description = Humanoid and Humanoid:FindFirstChildOfClass("HumanoidDescription")
-        if not Description then
-            SendNotification("Error", "HumanoidDescription not found")
-            return
-        end
-        if Humanoid.RigType ~= Enum.HumanoidRigType.R6 then
-            local success, err = pcall(function()
-                Humanoid:PlayEmoteAndGetAnimTrackById(id)
-            end)
-            if not success then
-                local addSuccess, addErr = pcall(function()
-                    Description:AddEmote(name, id)
-                    Humanoid:PlayEmoteAndGetAnimTrackById(id)
-                end)
-                if not addSuccess then
-                    SendNotification("Error", "Failed to play emote: " .. tostring(addErr))
-                end
-            end
-        else
-            SendNotification("r6? lol", "you gotta be r15 dude")
-        end
-    end
-    local function WaitForChildOfClass(parent, class)
-        local child = parent:FindFirstChildOfClass(class)
-        while not child or child.ClassName ~= class do
-            child = parent.ChildAdded:Wait()
-        end
-        return child
-    end
-    local function addEmote(name, id, price, date)
-        local months = {
-            Jan = 1, Feb = 2, Mar = 3, Apr = 4, May = 5, Jun = 6,
-            Jul = 7, Aug = 8, Sep = 9, Oct = 10, Nov = 11, Dec = 12
-        }
-        local function dateToUnix(d)
-            local mon, day, year = d:match("(%a+)%s+(%d+),%s*(%d+)")
-            if not mon or not day or not year then return os.time() end
-            return os.time({
-                year = tonumber(year),
-                month = months[mon],
-                day = tonumber(day),
-                hour = 0,
-                min = 0,
-                sec = 0
-            })
-        end
-        table.insert(Emotes, {
-            name = name,
-            id = id,
-            icon = "rbxthumb://type=Asset&id=" .. id .. "&w=150&h=150",
-            price = price or 0,
-            lastupdated = dateToUnix(date),
-            sort = {}
-        })
-    end
-addEmote("PARROT PARTY DANCE", 121067808279598, 39, "Aug 08, 2025")
-addEmote("stretch-like-this", 126017588998166, 39, "Aug 08, 2025")
-addEmote("High-Bird-Flight-SMOOTH-READ-DESC", 106894076202843, 39, "Aug 08, 2025")
-addEmote("Cry-For-Me-OG", 98263064912190, 39, "Aug 08, 2025")
-addEmote("BEST-Chinese-Military-Dance-Pose", 131258378669186, 39, "Aug 08, 2025")
-addEmote("Zero-Two-Dance-V2", 95385842020103, 39, "Aug 08, 2025")
-addEmote("I-Want-Money", 89114994401113, 39, "Aug 08, 2025")
-addEmote("Reze-Dance-Iris-Out", 91032553512904, 39, "Aug 08, 2025")
-addEmote("Nya-San", 118688124889191, 39, "Aug 08, 2025")
-addEmote("Chinese-Dance-Da-Koto-Nai-BEST", 104539498095025, 39, "Aug 08, 2025")
-addEmote("Caramelldansen-Caramell-Kawaii-Dance", 97847706148165, 39, "Aug 08, 2025")
-addEmote("Jumping-Spider-Emote", 111427367473754, 39, "Aug 08, 2025")
-addEmote("Hornets-Spider-Dance", 74716792202343, 39, "Aug 08, 2025")
-addEmote("Cat-Nap", 105016815489641, 39, "Aug 08, 2025")
-addEmote("Cute-Sit", 72947568152049, 39, "Aug 08, 2025")
-addEmote("cutest-sitting-kitty-idle-pose", 137700239155449, 39, "Aug 08, 2025")
-addEmote("Big-Guy-Ice-Spice-x-Spongebob", 107708114415320, 39, "Aug 08, 2025")
-addEmote("Pumpkin-King", 105381637724646, 39, "Aug 08, 2025")
-addEmote("Ghost-Floating", 75911227509248, 39, "Aug 08, 2025")
-addEmote("Kid-tantrum", 121911959295081, 39, "Aug 08, 2025")
-addEmote("Peter-Griffins-Death-Pose", 99005087791705, 39, "Aug 08, 2025")
-addEmote("intrusive-awkward-wave", 85665834724929, 39, "Aug 08, 2025")
-addEmote("Lush-Life", 82727664018494, 39, "Aug 08, 2025")
-addEmote("BEST-Its-Gangnam-Style", 104142334418357, 39, "Aug 08, 2025")
-addEmote("Casual-Sitting", 113039466758343, 39, "Aug 08, 2025")
-addEmote("Cute-Feet-Kicking", 78224683906191, 39, "Aug 08, 2025")
-addEmote("pain-and-suffering", 93195109588878, 39, "Aug 08, 2025")
-addEmote("hip-sway", 80963950541052, 39, "Aug 08, 2025")
-addEmote("Bouncy-Cute-Girl-Anime-Idle", 74193679388896, 39, "Aug 08, 2025")
-addEmote("Neck-Roll", 93641632427451, 39, "Aug 08, 2025")
-addEmote("cute-sitting-with-legs-out", 139076155588413, 39, "Aug 08, 2025")
-addEmote("Bubbly-Sit", 112758073578333, 39, "Aug 08, 2025")
-addEmote("MM2-Fake-Dead", 132384701706046, 39, "Aug 08, 2025")
-addEmote("Tall-Scary-Creature", 79216795769647, 39, "Aug 08, 2025")
-addEmote("Wigglepillar-exe", 73276701013534, 39, "Aug 08, 2025")
-addEmote("Relax-Flying-Anime-Floating-Emote", 131950236025472, 39, "Aug 08, 2025")
-addEmote("Cute-Kawaii-Posing", 94064805002669, 39, "Aug 08, 2025")
-addEmote("Cat-Girl-Cute-Sit", 80706795731202, 39, "Aug 08, 2025")
-addEmote("MM2-Fake-Dead-2", 95407766746448, 39, "Aug 08, 2025")
-addEmote("Sit-Pose-Forward", 118492862930593, 39, "Aug 08, 2025")
-addEmote("Just-be-competent", 124041369408613, 39, "Aug 08, 2025")
-addEmote("BEST-Nightmail-jig-crossing-the-border-dance", 136328385086605, 39, "Aug 08, 2025")
-addEmote("SHAKE-THAT-THANG", 83128545542582, 39, "Aug 08, 2025")
-addEmote("Tornado", 82995540773684, 39, "Aug 08, 2025")
-addEmote("WOOF-BARK-WOOF", 88859617281337, 39, "Aug 08, 2025")
-addEmote("disco-spin", 93818150150183, 39, "Aug 08, 2025")
-addEmote("Be-Tall-Skinwalker-Dog", 81694095869045, 39, "Aug 08, 2025")
-addEmote("invisible-me", 94292601332790, 39, "Aug 08, 2025")
-addEmote("Swaying-Sit", 120565455646158, 39, "Aug 08, 2025")
-addEmote("Floating-Sit", 83475540437708, 39, "Aug 08, 2025")
-addEmote("Basketball-Head", 107282826166809, 39, "Aug 08, 2025")
-addEmote("Feeling-Cute", 112540347880956, 39, "Aug 08, 2025")
-addEmote("Jumpstyle-dance", 133248139921782, 39, "Aug 08, 2025")
-addEmote("cute-shy-withdrawn-sit", 81204065393762, 39, "Aug 08, 2025")
-addEmote("Car-Pose-Tokyo-Lean", 118859160373597, 39, "Aug 08, 2025")
-addEmote("MEGA-POOP-SNIFF-AURA", 82904146092287, 39, "Aug 08, 2025")
-addEmote("Helicopter", 140547238892659, 39, "Aug 08, 2025")
-addEmote("Accurate-Admin-Fly", 97830214926142, 39, "Aug 08, 2025")
-addEmote("Floating-in-Love", 97164262994588, 39, "Aug 08, 2025")
-addEmote("Endless-Aura-Floating", 106708015414624, 39, "Aug 08, 2025")
-addEmote("Nonchalant-Sit", 85092320680319, 39, "Aug 08, 2025")
-addEmote("Get-Sturdy", 127480853388432, 39, "Aug 08, 2025")
-addEmote("Floating-Upside-Down", 95999178112240, 39, "Aug 08, 2025")
-addEmote("DARE-Gorillaz", 136648387080677, 39, "Aug 08, 2025")
-addEmote("Wall-Aura-Farm-Pose", 118853736905967, 39, "Aug 08, 2025")
-addEmote("TV-Time-Dance", 75017857395637, 39, "Aug 08, 2025")
-addEmote("cute-dancy-dance", 83917238288783, 39, "Aug 08, 2025")
-addEmote("Emperor-Of-The-Auraverse-Aura", 133594786690861, 39, "Aug 08, 2025")
-addEmote("Flying-Superhero-Emote", 71574925787532, 39, "Aug 08, 2025")
-addEmote("Realy-strange-Hornets-Spider", 114530046828576, 39, "Aug 08, 2025")
-addEmote("Springtrapped-Face-Animated", 125974779288821, 39, "Aug 08, 2025")
-addEmote("MM2-Fake-Dead-3", 79297779614324, 39, "Aug 08, 2025")
-addEmote("Original-Gangnam-Style", 116468071022853, 39, "Aug 08, 2025")
-addEmote("Hakari-Dance", 122147154162464, 39, "Aug 08, 2025")
-addEmote("Cute-Bouncy-Hip-Shake-Dance", 87963462118126, 39, "Aug 08, 2025")
-addEmote("Take-The-L", 82405492529515, 39, "Aug 08, 2025")
-addEmote("R6-Otsukare-Summer", 82461557511288, 39, "Aug 08, 2025")
-addEmote("Sukuna-Aura-Farming", 73532860571147, 39, "Aug 08, 2025")
-addEmote("Party-Rocker", 96443347889042, 39, "Aug 08, 2025")
-addEmote("Vampire-Pose", 113919169704818, 39, "Aug 08, 2025")
-addEmote("Make-You-Mine", 97092824850945, 39, "Aug 08, 2025")
-addEmote("Gojo-Floating-Pose-The-Honored-One", 103040723950430, 39, "Aug 08, 2025")
-addEmote("Possessed-Glitcher", 106370760824973, 39, "Aug 08, 2025")
-addEmote("Cute-Sit", 90244178386698, 39, "Aug 08, 2025")
-addEmote("KATSEYE-GNARLY", 133685484220846, 39, "Aug 08, 2025")
-addEmote("Yungblud-Happier-Jump", 15610015346, 39, "Aug 08, 2025")
-addEmote("Floating", 70615023659736, 39, "Aug 08, 2025")
-addEmote("MJ-P-Y-T-Pretty-Young-Thing", 137234266130963, 39, "Aug 08, 2025")
-addEmote("Obby-Emote", 76394392186917, 39, "Aug 08, 2025")
-addEmote("Effortless-Aura-Pose", 101573394483995, 39, "Aug 08, 2025")
-addEmote("Demon-Slayer-Douma-Sit", 96606489351695, 39, "Aug 08, 2025")
-addEmote("Michael-Myers-Bounce", 99068367180942, 39, "Aug 08, 2025")
-addEmote("curiously-cute-sitting-pose", 76261461321661, 39, "Aug 08, 2025")
-addEmote("Spiderman-Hang", 108635834286627, 39, "Aug 08, 2025")
-addEmote("Sonic-Adventure-Profile-Pose", 104721659176603, 39, "Aug 08, 2025")
-addEmote("Floating-Idle-animation", 117134539591727, 39, "Aug 08, 2025")
-addEmote("e-fly", 93511411593120, 39, "Aug 08, 2025")
-addEmote("Fairy-sit-floating-anime-girl-pose", 132152702263080, 39, "Aug 08, 2025")
-addEmote("MASSIVE-POOP", 83417429144154, 39, "Aug 08, 2025")
-addEmote("cute-halloween-magical-witch-idle-pose", 96252923654843, 39, "Aug 08, 2025")
-addEmote("Godly-Aura-fly-pose-idle", 76361248833307, 39, "Aug 08, 2025")
-addEmote("Floating", 139058906415119, 39, "Aug 08, 2025")
-addEmote("MM2-Fake-Dead-Pose", 83548980186247, 39, "Aug 08, 2025")
-addEmote("Michael-Myers-Goofy-Shake-Dance", 120627499048953, 39, "Aug 08, 2025")
-addEmote("Race-Car", 121936817462716, 39, "Aug 08, 2025")
-addEmote("Sweet-Fluffy-Bunny", 96134340818599, 39, "Aug 08, 2025")
-addEmote("Stylish-Floating", 88425531063616, 39, "Aug 08, 2025")
-addEmote("Ironmouse-Cry-For-Me", 118394958773258, 39, "Aug 08, 2025")
-addEmote("Choso", 119042829278898, 39, "Aug 08, 2025")
-addEmote("The-Mimic-SPOOKY-SCARY-HALLOWEEN", 71350324794436, 39, "Aug 08, 2025")
-addEmote("Cute-kawaii-girly-idle-Profile-pose", 138515241510970, 39, "Aug 08, 2025")
-addEmote("Furry-Running", 127131085046464, 39, "Aug 08, 2025")
-addEmote("RiRiRi-Happy-Halloween", 98464793617142, 39, "Aug 08, 2025")
-addEmote("Hear-Me-Now", 133307355099075, 39, "Aug 08, 2025")
-addEmote("Around-the-Head", 114502615688717, 39, "Aug 08, 2025")
-addEmote("Trip-Out", 101289807932349, 39, "Aug 08, 2025")
-addEmote("kawaii-whimsy-airplane-profile-pose", 122803615354190, 39, "Aug 08, 2025")
-addEmote("Take-The-L", 73593666217037, 39, "Aug 08, 2025")
-addEmote("Needy-Cartwheel-Split", 91490872407594, 39, "Aug 08, 2025")
-addEmote("Hakari-Dance-V2", 77666131363559, 39, "Aug 08, 2025")
-addEmote("TYLA-Chanel-Kpop-Trendy-Dance", 80341701361363, 39, "Aug 08, 2025")
-addEmote("Courtly-bow", 72613272882226, 39, "Aug 08, 2025")
-addEmote("cute-floating-headless-head-aura-emote", 98728517497209, 39, "Aug 08, 2025")
-addEmote("SHAKE-THAT-SILLY-THANG", 101532601304772, 39, "Aug 08, 2025")
-addEmote("Sit", 132738611207490, 39, "Aug 08, 2025")
-addEmote("Reze-Dance-HQ", 87471384477488, 39, "Aug 08, 2025")
-addEmote("Sad-Depressed-Crying-Sit-Sitting", 95339652051393, 39, "Aug 08, 2025")
-addEmote("Sturdy-Dance-Ice-Spice-CHEAP", 72333659132786, 39, "Aug 08, 2025")
-addEmote("Internet-Girl-Katseye-Eat-Zucchini", 120642998230445, 39, "Aug 08, 2025")
-addEmote("Sturdy-R6", 92335786854446, 39, "Aug 08, 2025")
-addEmote("SpiderMan-Original", 130987133773478, 39, "Aug 08, 2025")
-addEmote("Korean-Greeting-Annyeong", 135719167611495, 39, "Aug 08, 2025")
-addEmote("Charming-Cute-Look-Pose", 101275066718933, 39, "Aug 08, 2025")
-addEmote("Pangya-Dance", 89439360145889, 39, "Aug 08, 2025")
-addEmote("Spice-On-Floor", 126837474178236, 39, "Aug 08, 2025")
-addEmote("Kawaii-Bouncy-Anime-Girl-Dance", 130855166586798, 39, "Aug 08, 2025")
-addEmote("Sukuna-Aura-Farming-Pose", 134893423132417, 39, "Aug 08, 2025")
-addEmote("FF-Push-Up", 73630423562709, 39, "Aug 08, 2025")
-addEmote("Asian-Squat", 87939646671209, 39, "Aug 08, 2025")
-addEmote("Fling-emote-V2", 123929740439299, 39, "Aug 08, 2025")
-addEmote("Baby-Queen-Bouncy-Twirl", 14353423348, 39, "Aug 08, 2025")
-addEmote("KATSEYE-Gabriela-Megan", 98012296914799, 39, "Aug 08, 2025")
-addEmote("Flying-Pose-Emote", 97130179011866, 39, "Aug 08, 2025")
-addEmote("unnamed", 4849502101, 39, "Aug 08, 2025")
-addEmote("Stranger-Things-Vecna-Kill-Emote", 80981189893654, 39, "Aug 08, 2025")
-addEmote("OG-Ishowspeed-Shake-Dance", 138386881919239, 39, "Aug 08, 2025")
-addEmote("Hear-Me-Now", 98466571496349, 39, "Aug 08, 2025")
-addEmote("Da-Hood-Stomp", 92237689732858, 39, "Aug 08, 2025")
-addEmote("Ya-Ya-Ying-Dance", 130850357238599, 39, "Aug 08, 2025")
-addEmote("Sweet-Hug-Pose-V2-MATCHING", 79076692213299, 39, "Aug 08, 2025")
-addEmote("baby-boo-dance", 78428722915978, 39, "Aug 08, 2025")
-addEmote("I-came-to-GROOVE-A-peanut-butter-house-410", 85913265750993, 39, "Aug 08, 2025")
-addEmote("Honor-Knight-Kneel-Dark-Souls", 89198573930777, 39, "Aug 08, 2025")
-addEmote("Cut-Water-Summer-Dance", 71825767065274, 39, "Aug 08, 2025")
-addEmote("griddy", 129149402922241, 39, "Aug 08, 2025")
-addEmote("adorable-dolly-pose", 89104845724058, 39, "Aug 08, 2025")
-addEmote("Lets-Get-Sturdy", 119341017234649, 39, "Aug 08, 2025")
-addEmote("La-Detone-Dance", 103768845612667, 39, "Aug 08, 2025")
-addEmote("Blue-Top-Rock", 101572357319427, 39, "Aug 08, 2025")
-addEmote("BEST-Dougie-Everybody-Loves-Me", 114756515400742, 39, "Aug 08, 2025")
-addEmote("Cute-Pretty-Girly-Girl-Fierce-Slay-Idle-Pose", 135853357333509, 39, "Aug 08, 2025")
-addEmote("The-coolest-standing-pose-in-the-world", 110330632237517, 39, "Aug 08, 2025")
-addEmote("Spice-Jersey-Bounce", 126529053628312, 39, "Aug 08, 2025")
-addEmote("Needy-Stretch", 130329103860361, 39, "Aug 08, 2025")
-addEmote("Hear-Me-Now", 113116746603315, 39, "Aug 08, 2025")
-addEmote("Will-has-power-STRANGER-THINGS-5", 93772541546815, 39, "Aug 08, 2025")
-addEmote("Michael-Myers-Bounce-NEW-VERSION", 139749659598065, 39, "Aug 08, 2025")
-addEmote("Relax-Coin-Flip", 128000234046934, 39, "Aug 08, 2025")
-addEmote("NO-HANDS", 95664256018756, 39, "Aug 08, 2025")
-addEmote("Hype-Boy-NewJeans", 105324347192111, 39, "Aug 08, 2025")
-addEmote("beautiful-dance", 104077918384157, 39, "Aug 08, 2025")
-addEmote("AY-MI-GATITO-DANCE-cheap", 88373786916619, 39, "Aug 08, 2025")
-addEmote("Street-Glide", 137284968787523, 39, "Aug 08, 2025")
-addEmote("Heavy-Sword-Stance", 109863797124787, 39, "Aug 08, 2025")
-addEmote("Hey-Ya-Move", 104338766814874, 39, "Aug 08, 2025")
-addEmote("zesty-sturdy", 117229339270317, 39, "Aug 08, 2025")
-addEmote("headless-koblox-kind-of", 110170230382247, 39, "Aug 08, 2025")
-addEmote("Money-Hop-Switch", 134222090358172, 39, "Aug 08, 2025")
-addEmote("Goku-SSJ-Rage", 73708713364616, 39, "Aug 08, 2025")
-addEmote("Brazilian-Funk-Footwork", 88693910954718, 39, "Aug 08, 2025")
-addEmote("Kawaii-Groove", 94792423330715, 39, "Aug 08, 2025")
-addEmote("Vecna-Stranger-Things-Fly-Animation-Emote-Bone", 90555063826230, 39, "Aug 08, 2025")
-addEmote("GNARLY-DANCEBREAK-KATSEYE", 92036309063784, 39, "Aug 08, 2025")
-addEmote("Zombie-Run-Lag", 100868777466223, 39, "Aug 08, 2025")
-addEmote("Spice-Keep-Bouncing", 121347449465835, 39, "Aug 08, 2025")
-addEmote("A-Rose", 91739079549341, 39, "Aug 08, 2025")
-addEmote("adidas-aura-farm", 93031389900156, 39, "Aug 08, 2025")
-addEmote("Street-Flow-Bounce", 91773089278851, 39, "Aug 08, 2025")
-addEmote("Wally-Speedster-Run", 133948663586698, 39, "Aug 08, 2025")
-addEmote("Jabba-Switchway", 103538719480738, 39, "Aug 08, 2025")
-addEmote("Michael-Myers-Shake", 114873215991554, 39, "Aug 08, 2025")
-addEmote("Vem-Ca-N-nem-roblox-dance", 107356594223985, 39, "Aug 08, 2025")
-addEmote("Slow-Dembow", 73236219340808, 39, "Aug 08, 2025")
-addEmote("Smooth-Rizz-Rose", 83362314681140, 39, "Aug 08, 2025")
-addEmote("Jamal-Dance", 72213123467340, 39, "Aug 08, 2025")
-addEmote("unnamed", 3360692915, 39, "Aug 08, 2025")
-addEmote("unnamed", 3360689775, 39, "Aug 08, 2025")
-addEmote("unnamed", 5915779043, 39, "Aug 08, 2025")
-addEmote("Popular", 71302743123422, 39, "Aug 08, 2025")
-addEmote("Raiden-Punching-Armstrong-Loop", 115203580644128, 39, "Aug 08, 2025")
-addEmote("silly-jumping-dog-dance", 119411579938196, 39, "Aug 08, 2025")
-addEmote("Feral-Hip-Sway", 117752311882154, 39, "Aug 08, 2025")
-addEmote("Brazillian-Vibe", 112528616743393, 39, "Aug 08, 2025")
-addEmote("Spicy-Flow-Vibes", 124212021234700, 39, "Aug 08, 2025")
-addEmote("OG-BADDIE-BOUNCE", 116938844814178, 39, "Aug 08, 2025")
-addEmote("Kissy-Roblox-Profile-Pose", 73398162799786, 39, "Aug 08, 2025")
-addEmote("baddie", 125699260461610, 39, "Aug 08, 2025")
-addEmote("Dance-All-Night", 97139559228653, 39, "Aug 08, 2025")
-addEmote("Trip-Out", 75483681450871, 39, "Aug 08, 2025")
-addEmote("Big-Hand-Wave", 105209959441169, 39, "Aug 08, 2025")
-addEmote("Sweet-Hug-Pose-V1-MATCHING", 100597438247721, 39, "Aug 08, 2025")
-addEmote("Orange-Justice", 110064349530772, 39, "Aug 08, 2025")
-addEmote("BEST-Invisiblity", 130371895389423, 39, "Aug 08, 2025")
-addEmote("Spice-Spotlight", 123516494450935, 39, "Aug 08, 2025")
-addEmote("Stranger-Things-Vecna-Power-Draw", 90431837142164, 39, "Aug 08, 2025")
-addEmote("OG-bunny-party-dance", 104922087218459, 39, "Aug 08, 2025")
-addEmote("Hug", 88712283515515, 39, "Aug 08, 2025")
-addEmote("Baby-Queen-Face-Frame", 14353421343, 39, "Aug 08, 2025")
-addEmote("silly-jumping-spider-dance", 89157328525577, 39, "Aug 08, 2025")
-addEmote("Jumpstyle-Dance", 89614983665331, 39, "Aug 08, 2025")
-addEmote("Gangnam-style", 80923445784018, 39, "Aug 08, 2025")
-addEmote("Speed-Mirage", 108946079729323, 39, "Aug 08, 2025")
-addEmote("Fake-Lag-Disconnect-TROLL", 97523498583729, 39, "Aug 08, 2025")
-addEmote("unnamed", 3576686446, 39, "Aug 08, 2025")
-addEmote("unnamed", 3576968026, 39, "Aug 08, 2025")
-addEmote("Sturdy-NYC-Dance", 122687759897103, 39, "Aug 08, 2025")
-addEmote("Spider-Man-Hanging-2", 139402543978841, 39, "Aug 08, 2025")
-addEmote("Russian-Dance", 74608751145756, 39, "Aug 08, 2025")
-addEmote("z-sturdy-actual-original", 120702604995324, 39, "Aug 08, 2025")
-addEmote("Diva-Aura", 118846519181951, 39, "Aug 08, 2025")
-addEmote("ORIGINAL-Electro-Shuffle", 140499299581464, 39, "Aug 08, 2025")
-addEmote("I-Like-It-Stray-kids", 84540347604763, 39, "Aug 08, 2025")
-addEmote("No-Hands", 106472603343742, 39, "Aug 08, 2025")
-addEmote("Spice-N-Slide", 103814076459025, 39, "Aug 08, 2025")
-addEmote("Sit", 101743582461626, 39, "Aug 08, 2025")
-addEmote("cute-ponpon-dance-og", 114462336086965, 39, "Aug 08, 2025")
-addEmote("unnamed", 3360686498, 39, "Aug 08, 2025")
-addEmote("Jamals-Passinho-TikTok-dance", 75125571025711, 39, "Aug 08, 2025")
-addEmote("Relaxed-Sit", 111231236978253, 39, "Aug 08, 2025")
-addEmote("Dougie", 93675237485386, 39, "Aug 08, 2025")
-addEmote("Exotic-APEX-Emote-Sols-RNG", 106674068664046, 39, "Aug 08, 2025")
-addEmote("Trendy-Nicki-Leg-Pose", 92846015938931, 39, "Aug 08, 2025")
-addEmote("apple-store-girl-do-you-want-me", 86591723458333, 39, "Aug 08, 2025")
-addEmote("Dance-If-Youre-The-Best-Dia-Delicia-Dance", 117033010486869, 39, "Aug 08, 2025")
-addEmote("Moon-Walk", 79127989560307, 39, "Aug 08, 2025")
-addEmote("unnamed", 3576823880, 39, "Aug 08, 2025")
-addEmote("Spice-Floor-Call", 103399717097173, 39, "Aug 08, 2025")
-addEmote("cute-n-timid-idle-profile-pose", 110252467018810, 39, "Aug 08, 2025")
-addEmote("KATSEYE-Debut", 134531479515970, 39, "Aug 08, 2025")
-addEmote("For-Eman", 86748908374413, 39, "Aug 08, 2025")
-addEmote("Red-Carpet-Walk-Fortnite", 108683274449989, 39, "Aug 08, 2025")
-addEmote("unnamed", 5104377791, 39, "Aug 08, 2025")
-addEmote("KATSEYE-Gabriela", 115661091136535, 39, "Aug 08, 2025")
-addEmote("unnamed", 5230661597, 39, "Aug 08, 2025")
-addEmote("Victory-Dance", 77727141076962, 39, "Aug 08, 2025")
-addEmote("Scary-tall-creature-transformation", 93875137466223, 39, "Aug 08, 2025")
-addEmote("67-Emote-Meme", 85409308399700, 39, "Aug 08, 2025")
-addEmote("Nope-Finger-emote", 77206866044608, 39, "Aug 08, 2025")
-addEmote("feelin-myself-sway", 74941409284905, 39, "Aug 08, 2025")
-addEmote("Coffin-Walkout", 117302755748327, 39, "Aug 08, 2025")
-addEmote("Scene-Profile-Idle-Pose-Y2K", 125386993330077, 39, "Aug 08, 2025")
-addEmote("SpiderMan-Hanging-Pose-Original", 110511723808460, 39, "Aug 08, 2025")
-addEmote("Hear-Me-Now-Emote", 91110020647774, 39, "Aug 08, 2025")
-addEmote("L-Dance", 114846964045392, 39, "Aug 08, 2025")
-addEmote("SUIIIIII", 72049728640815, 39, "Aug 08, 2025")
-addEmote("Stray-Kids-Do-It", 95256633886548, 39, "Aug 08, 2025")
-addEmote("NewJeans-ETA", 94694691436126, 39, "Aug 08, 2025")
-addEmote("Making-Faces", 89535391366809, 39, "Aug 08, 2025")
-addEmote("e-dance2", 124072098165199, 39, "Aug 08, 2025")
-addEmote("Springlock-animation", 132844034228766, 39, "Aug 08, 2025")
-addEmote("Default-Dance-OG", 80877772569772, 39, "Aug 08, 2025")
-addEmote("AURA-FARM-YN-Wall-Lean", 71556328869803, 39, "Aug 08, 2025")
-addEmote("The-Tylil-Dance-Kai-Cenat-Dance", 107010273569673, 39, "Aug 08, 2025")
-addEmote("Elton-John-Heart-Skip", 122501033570482, 39, "Aug 08, 2025")
-addEmote("Get-The-Money-Flipping", 73264759706085, 39, "Aug 08, 2025")
-addEmote("Vecna-Kill-from-Stranger-Things", 117380845844824, 39, "Aug 08, 2025")
-addEmote("Be-tall-creature", 87939300658851, 39, "Aug 08, 2025")
-addEmote("Sleeping-Angel", 100885431049593, 39, "Aug 08, 2025")
-addEmote("Night-mail-Jig-You-Vs-Homer-Song", 84538571583014, 39, "Aug 08, 2025")
-addEmote("Dancing-Like-Crazy", 123143445959707, 39, "Aug 08, 2025")
-addEmote("HOT-Spinning-Cat", 75739251269771, 39, "Aug 08, 2025")
-addEmote("Helicopter", 110553756436163, 39, "Aug 08, 2025")
-addEmote("sharps-aware-of-it", 129802318248541, 39, "Aug 08, 2025")
-addEmote("Hotel-Transylvania-macarena-dance", 81808860196321, 39, "Aug 08, 2025")
-addEmote("FaSHioN-CORTIS", 118850907110385, 39, "Aug 08, 2025")
-addEmote("Pasinho-do-Jamal", 71286446361487, 39, "Aug 08, 2025")
-addEmote("STURDY", 120302905807132, 39, "Aug 08, 2025")
-addEmote("IShowSpeed-Bounce-Dance", 140269876098643, 39, "Aug 08, 2025")
-addEmote("Iconic-Pose", 107391441166760, 39, "Aug 08, 2025")
-addEmote("Front-Flip", 116728799092339, 39, "Aug 08, 2025")
-addEmote("cute-bouncy-anime-dance", 108845097487486, 39, "Aug 08, 2025")
-addEmote("BEST-Keep-The-Money-Flipping", 106656731585855, 39, "Aug 08, 2025")
-addEmote("Biblically-Accurate-Angel", 70544785852547, 39, "Aug 08, 2025")
-addEmote("Nyan-Nyan", 73796726960568, 39, "Aug 08, 2025")
-addEmote("LE-SSERAFIM-Spaghetti", 81216108771843, 39, "Aug 08, 2025")
-addEmote("Baby-Boo-Head-Shake", 106259138660626, 39, "Aug 08, 2025")
-addEmote("Sukuna-Aura-Farming", 73325949423853, 39, "Aug 08, 2025")
-addEmote("Possessed", 102610758906338, 39, "Aug 08, 2025")
-addEmote("Halloween-Headless-Floating-Aura", 73723042388431, 39, "Aug 08, 2025")
-addEmote("Bruno-Best-Prime", 78395047278790, 39, "Aug 08, 2025")
-addEmote("Trim-Boat-Dance", 115215660256998, 39, "Aug 08, 2025")
-addEmote("kawai-shy-sit-idle-pose", 105933851371838, 39, "Aug 08, 2025")
-addEmote("Headless", 74738520664045, 39, "Aug 08, 2025")
-addEmote("Jojo-Torture-Dance", 82910305160190, 39, "Aug 08, 2025")
-addEmote("Aura-Gainer", 125717501705233, 39, "Aug 08, 2025")
-addEmote("Ice-Spice-Big-Guy-from-The-SpongeBob-Movie", 98380505334463, 39, "Aug 08, 2025")
-addEmote("Snoops-Walk", 112458012124991, 39, "Aug 08, 2025")
-addEmote("Stateside-PinkPantheress-Zara-Larsson", 85028685451071, 39, "Aug 08, 2025")
-addEmote("Baby-Boo", 78477807923302, 39, "Aug 08, 2025")
-addEmote("Emote-Loading-Please-Wait-spinning-Robloxian", 84511772437190, 39, "Aug 08, 2025")
-addEmote("cutesie-shy-idle", 120389512169914, 39, "Aug 08, 2025")
-addEmote("Da-Problem-Solva", 113967765277024, 39, "Aug 08, 2025")
-addEmote("BEST-Sukuna-Aura-Farming", 122364140351186, 39, "Aug 08, 2025")
-addEmote("L-Lawliet", 139435106875573, 39, "Aug 08, 2025")
-addEmote("upside-down-kawaii-dance", 76649288846699, 39, "Aug 08, 2025")
-addEmote("Best-All-Might-Victory-Pose-R6", 100416618991324, 39, "Aug 08, 2025")
-addEmote("Low-Cortisol-Uma-Musume", 131650813068362, 39, "Aug 08, 2025")
-addEmote("NO-NO-PLEASE-SIT-EMOTE", 87936851262558, 39, "Aug 08, 2025")
-addEmote("Runny-Dance", 126226506101092, 39, "Aug 08, 2025")
-addEmote("Gameboy-Katseye", 117453574553102, 39, "Aug 08, 2025")
-addEmote("R6-Peanut-Butter-Jelly-Die-Of-Death", 100267888506831, 39, "Aug 08, 2025")
-addEmote("Olivia-Rodrigo-Head-Bop-CHEAP", 79580284786292, 39, "Aug 08, 2025")
-addEmote("apple-store-girl-do-you-want-me", 136290878980267, 39, "Aug 08, 2025")
-addEmote("Just-Feeling-It", 134842828741769, 39, "Aug 08, 2025")
-addEmote("Thank-You-Bow-Ladies-and-Gentlemen", 132566708912466, 39, "Aug 08, 2025")
-addEmote("Louisiana-Jigg", 75625820126017, 39, "Aug 08, 2025")
-addEmote("SHAKE", 132367660388476, 39, "Aug 08, 2025")
-addEmote("Finger-Gun", 138671863009472, 39, "Aug 08, 2025")
-addEmote("Rat-Dance-Meme", 79460913196046, 39, "Aug 08, 2025")
-addEmote("Dance-If-Youre-The-Best-Dia-Delicia-Dance", 70955237174596, 39, "Aug 08, 2025")
-addEmote("Follow-My-Attitude", 121555252693094, 39, "Aug 08, 2025")
-addEmote("Fake-R15-Zombie-Run-Lag", 106878897156217, 39, "Aug 08, 2025")
-addEmote("Sonic-the-Hedgehog-Super-Smash-Bro-Profile-Pose", 129850521517715, 39, "Aug 08, 2025")
-addEmote("Tell-Me-Tell-Me-Wonder-Girls", 112118419325053, 39, "Aug 08, 2025")
-addEmote("Baby-boo", 77019604823252, 39, "Aug 08, 2025")
-addEmote("sitting-squat-idle-pose", 113960239878969, 39, "Aug 08, 2025")
-addEmote("TYLA-CHANEL", 103284570577508, 39, "Aug 08, 2025")
-addEmote("Cute-Baddie-Profile-Pose-3-0", 136040668407140, 39, "Aug 08, 2025")
-addEmote("Hug-Player-1", 102303622774230, 39, "Aug 08, 2025")
-addEmote("Jotaro-Pose-aura", 104330991197585, 39, "Aug 08, 2025")
-addEmote("Sassy-Fashion-Twirl", 103924340632445, 39, "Aug 08, 2025")
-addEmote("MM2-Dead-Troll-Front", 87240345883758, 39, "Aug 08, 2025")
-addEmote("Become-Tall", 74601470677586, 39, "Aug 08, 2025")
-addEmote("Louisiana-Jigg-2", 125646873823019, 39, "Aug 08, 2025")
-addEmote("Dropkick", 127764273000599, 39, "Aug 08, 2025")
-addEmote("Floating-Aura", 79795305221612, 39, "Aug 08, 2025")
-addEmote("Cute-Kawaii-Shy-Doll-Stance", 78712622250645, 39, "Aug 08, 2025")
-addEmote("Proud-Heel-Stretch", 137746067965316, 39, "Aug 08, 2025")
-addEmote("sit", 120512834137418, 39, "Aug 08, 2025")
-addEmote("67-Emote-Dynamic", 92707729249136, 39, "Aug 08, 2025")
-addEmote("Show-work", 138056642423260, 39, "Aug 08, 2025")
-addEmote("Tail-Wag-Happy-Idle", 71980669913244, 39, "Aug 08, 2025")
-addEmote("unnamed", 4646306583, 39, "Aug 08, 2025")
-addEmote("Vibing-Community-Animation-Aura-Idle", 70508706371253, 39, "Aug 08, 2025")
-addEmote("Sukuna-Levitating", 127504816844209, 39, "Aug 08, 2025")
-addEmote("Big-Back-Baby-Boo", 122461225964217, 39, "Aug 08, 2025")
-addEmote("candy-cookie-chocolate-miku-teto", 121463501824419, 39, "Aug 08, 2025")
-addEmote("67", 136415352218982, 39, "Aug 08, 2025")
-addEmote("KATSEYE-TOUCH-CHEAP", 75916539353418, 39, "Aug 08, 2025")
-addEmote("Gojo-Floating-JJK-The-Honored-One", 91085159191582, 39, "Aug 08, 2025")
-addEmote("Aura-RNG-Fly-Idle", 78755795767408, 39, "Aug 08, 2025")
-addEmote("super-shy-girly-idle-pose", 132436768198498, 39, "Aug 08, 2025")
-addEmote("Hug", 102822553233176, 39, "Aug 08, 2025")
-addEmote("Chubibi-Dance", 76881316748390, 39, "Aug 08, 2025")
-addEmote("Hear-Me-Now", 78286660563122, 39, "Aug 08, 2025")
-addEmote("Little-jumping-spider", 113184956127341, 39, "Aug 08, 2025")
-addEmote("Tank", 85076031433488, 39, "Aug 08, 2025")
-addEmote("Invisible-Glitch-Under", 83522304666655, 39, "Aug 08, 2025")
-addEmote("Ninja-Run", 130349209708136, 39, "Aug 08, 2025")
-addEmote("cute-gasp", 132029163919678, 39, "Aug 08, 2025")
-addEmote("Fashionable-CHEAP", 93285483814710, 39, "Aug 08, 2025")
-addEmote("Liberian-Girl-Dance", 105669548816007, 39, "Aug 08, 2025")
-addEmote("Vogue-Crouch-Hop", 134741005624382, 39, "Aug 08, 2025")
-addEmote("Spongebob", 123043305808890, 39, "Aug 08, 2025")
-addEmote("Michael-Myers-dance", 83430340523948, 39, "Aug 08, 2025")
-addEmote("Omni-Mark-Fly-Invincible", 123347895201748, 39, "Aug 08, 2025")
-addEmote("Griddy-BEST", 77017926307035, 39, "Aug 08, 2025")
-addEmote("unnamed", 4689362868, 39, "Aug 08, 2025")
-addEmote("Panic-Run", 79338722896418, 39, "Aug 08, 2025")
-addEmote("Lag-Troll", 129699021535316, 39, "Aug 08, 2025")
-addEmote("AFK-Aura-Farm", 124573843932871, 39, "Aug 08, 2025")
-addEmote("how-did-he-hit-every-beat", 134311528115559, 39, "Aug 08, 2025")
-addEmote("Gojo-Pose-Floating", 125866557084286, 39, "Aug 08, 2025")
-addEmote("Alibi-TikTok-Dance", 140278625941166, 39, "Aug 08, 2025")
-addEmote("L-Sitting-Pose", 140187771377253, 39, "Aug 08, 2025")
-addEmote("Sabrina-Carpenter-s-Manchild-Emote", 77684969500159, 39, "Aug 08, 2025")
-addEmote("FORSAKEN-John-Doe-Pose", 104072580597361, 39, "Aug 08, 2025")
-addEmote("Sweet-Sit-Pose-Ledge-sitting", 103541659586127, 39, "Aug 08, 2025")
-addEmote("Headless", 118305672904748, 39, "Aug 08, 2025")
-addEmote("R6-Califorina-Girls-Forsaken", 84430246447182, 39, "Aug 08, 2025")
-addEmote("Slow-Run", 75638863960888, 39, "Aug 08, 2025")
-addEmote("Invisible", 101801833201272, 39, "Aug 08, 2025")
-addEmote("Low-Cortisol", 74477507917814, 39, "Aug 08, 2025")
-addEmote("Cute-kicking-Feet-Sit", 130253041293561, 39, "Aug 08, 2025")
-addEmote("Sleeping-Soundly", 104024961010344, 39, "Aug 08, 2025")
-addEmote("Koto-Nai-Meme-Dance", 91927498467600, 39, "Aug 08, 2025")
-addEmote("Smooth-Moonwalk", 105106008516273, 39, "Aug 08, 2025")
-addEmote("Fake-MM2-Death", 107498554725527, 39, "Aug 08, 2025")
-addEmote("Gangster-Delinquent-Crouch", 137201675761037, 39, "Aug 08, 2025")
-addEmote("Catwalk-Walk-Emote-FIRST-OG", 138140141577966, 39, "Aug 08, 2025")
-addEmote("Jason-Vorhees-Dance", 105465965520487, 39, "Aug 08, 2025")
-addEmote("KATSEYE-Better-in-Denim-GAP", 86184456144623, 39, "Aug 08, 2025")
-addEmote("Leaning-Against-Wall-Arms-Crossed", 77806145358673, 39, "Aug 08, 2025")
-addEmote("Golden-dance-best", 77945789109199, 39, "Aug 08, 2025")
-addEmote("Garrys-Dance-GMOD", 129861012882037, 39, "Aug 08, 2025")
-addEmote("Cool-Backflip", 117168959477820, 39, "Aug 08, 2025")
-addEmote("Car-Transforming", 79360981055415, 39, "Aug 08, 2025")
-addEmote("Take-The-L", 112884830175040, 39, "Aug 08, 2025")
-addEmote("Signature-Shuffle", 81442470330880, 39, "Aug 08, 2025")
-addEmote("MM2-Fake-Dead-1", 103683627346536, 39, "Aug 08, 2025")
-addEmote("Number-Groove", 99563926183536, 39, "Aug 08, 2025")
-addEmote("Springtrap-Dance", 132007669525235, 39, "Aug 08, 2025")
-addEmote("Fake-Dead-MM2-Troll", 80977642444765, 39, "Aug 08, 2025")
-addEmote("Money-Hop-Spin", 126821507055878, 39, "Aug 08, 2025")
-addEmote("Glitch-through-walls-phase", 132366431744296, 39, "Aug 08, 2025")
-addEmote("xaviersobased", 139371349828009, 39, "Aug 08, 2025")
-addEmote("Arona-Dance-Meme", 113818946774721, 39, "Aug 08, 2025")
-addEmote("soft-elegant-stance", 90478555055303, 39, "Aug 08, 2025")
-addEmote("Shuffling", 115925652377890, 39, "Aug 08, 2025")
-addEmote("Im-Talm-Bout-Innit-OG", 117301403779781, 39, "Aug 08, 2025")
-addEmote("Ketlin-Dance", 120769095541981, 39, "Aug 08, 2025")
-addEmote("Logan-Paul-Splits-V2", 95567185677058, 39, "Aug 08, 2025")
-addEmote("Macarena", 73946479113094, 39, "Aug 08, 2025")
-addEmote("cute-floating-headless-head-aura-emote", 120175769260063, 39, "Aug 08, 2025")
-addEmote("Party-Rock-Anthem", 105248382902194, 39, "Aug 08, 2025")
-addEmote("Needy-Bouncy-Circle-Shake-Dance", 82054421592571, 39, "Aug 08, 2025")
-addEmote("Gerakan-sholat-prayer-movement", 98257825446724, 39, "Aug 08, 2025")
-addEmote("Flopping-Fish", 133142324349281, 39, "Aug 08, 2025")
-addEmote("KATSEYE-Touch", 139021427684680, 39, "Aug 08, 2025")
-addEmote("Funny-Goofy-Wiggle", 74277551575520, 39, "Aug 08, 2025")
-addEmote("Sit", 90221568176994, 39, "Aug 08, 2025")
-addEmote("Not-Cute-Anymore-Head-Grab", 107309201170195, 39, "Aug 08, 2025")
-addEmote("BEST-Not-Cute-Anymore-KPop-Dance-ILLIT", 107753335763254, 39, "Aug 08, 2025")
-addEmote("Cozy-Hug-Pose-V2-MATCHING", 135268727910642, 39, "Aug 08, 2025")
-addEmote("Catwalk-Walk", 120380776076922, 39, "Aug 08, 2025")
-addEmote("Sukuna-Aura-Pose", 138453007205351, 39, "Aug 08, 2025")
-addEmote("Floating-on-clouds", 111426928948833, 39, "Aug 08, 2025")
-addEmote("Run-R15-Fake-lag", 100297498958164, 39, "Aug 08, 2025")
-addEmote("Childish-Tantrum", 130575801528647, 39, "Aug 08, 2025")
-addEmote("La-anguila-hip-MEME", 103386082503086, 39, "Aug 08, 2025")
-addEmote("Obby-Head-Emote", 122814100170962, 39, "Aug 08, 2025")
-addEmote("Piccolo-Aura-Farm", 109174054880976, 39, "Aug 08, 2025")
-addEmote("Freak-me", 137894800082618, 39, "Aug 08, 2025")
-addEmote("NASA-ATEEZ", 85281009926245, 39, "Aug 08, 2025")
-addEmote("PangYa-Dance-3-0", 95926267112611, 39, "Aug 08, 2025")
-addEmote("Speed-Glitch", 137006085779408, 39, "Aug 08, 2025")
-addEmote("Emergency-Hamburg-Fake-Dead", 117316258600620, 39, "Aug 08, 2025")
-addEmote("chiwawa-just-dance", 81562978486917, 39, "Aug 08, 2025")
-addEmote("Lush-Life-Zara-Larsson", 86074761718343, 39, "Aug 08, 2025")
-addEmote("Belly-Dance", 76700167742736, 39, "Aug 08, 2025")
-addEmote("Cry-For-Me", 109431734388411, 39, "Aug 08, 2025")
-addEmote("OG-BEST-Missed-and-needy", 74359676673985, 39, "Aug 08, 2025")
-addEmote("Throw-it-in-a-circle", 109933662337071, 39, "Aug 08, 2025")
-addEmote("Rose-Gift", 132380943956928, 39, "Aug 08, 2025")
-addEmote("Golden-Freddy-Pose", 71363859760586, 39, "Aug 08, 2025")
-addEmote("Drop-It-Like-Its-Hot", 102620328010077, 39, "Aug 08, 2025")
-addEmote("Upside-down-floating-AURA", 89468381929192, 39, "Aug 08, 2025")
-addEmote("Rambunctious", 108128682361404, 39, "Aug 08, 2025")
-addEmote("BEST-KATSEYE-TOUCH-CHEAP", 89292402527476, 39, "Aug 08, 2025")
-addEmote("cute-doll-ballerina-music-box-spin", 111332667359868, 39, "Aug 08, 2025")
-addEmote("DARE-Gorillaz", 88840501982686, 39, "Aug 08, 2025")
-addEmote("Needy-Circle-Shake", 122412637906665, 39, "Aug 08, 2025")
-addEmote("Kick", 108296873775004, 39, "Aug 08, 2025")
-addEmote("Xaviersobased-Emote", 131763631172236, 39, "Aug 08, 2025")
-addEmote("Sonic-Youre-Too-Slow-Animated-Face", 103737097131582, 39, "Aug 08, 2025")
-addEmote("Godly-Aura-floating-Emote", 102392888934746, 39, "Aug 08, 2025")
-addEmote("Shyest-Dolly-Wave-Pose", 78547057385680, 39, "Aug 08, 2025")
-addEmote("Aura-Fly-Sitting", 72450410210932, 39, "Aug 08, 2025")
-addEmote("Guts-Blackpowder-G-B-Soldier-Death-Infection", 140076995437875, 39, "Aug 08, 2025")
-addEmote("Side-Sit", 85370173309996, 39, "Aug 08, 2025")
-addEmote("Tokyo-Drift", 132117078415509, 39, "Aug 08, 2025")
-addEmote("Jump-Spin-Animation", 99410306126683, 39, "Aug 08, 2025")
-addEmote("CHROMATIC-Emote-Sols-RNG", 82019787808682, 39, "Aug 08, 2025")
-addEmote("sharps-French-Confidence", 113927348020837, 39, "Aug 08, 2025")
-addEmote("Needy-Shake-A-lot", 136972355790968, 39, "Aug 08, 2025")
-addEmote("Ultra-Needy-Hula-Bouncing", 98265102369819, 39, "Aug 08, 2025")
-addEmote("Uzi-What-You-Saying-Top-Rock", 89056890697781, 39, "Aug 08, 2025")
-addEmote("Cute-crouch", 120224229260879, 39, "Aug 08, 2025")
-addEmote("Biblically-Accurate-Emote", 118314972618293, 39, "Aug 08, 2025")
-addEmote("Angel-Idle", 102042356672772, 39, "Aug 08, 2025")
-addEmote("Secret-Handshake-Dance", 120642514156293, 39, "Aug 08, 2025")
-addEmote("BOO-Emote-MATCHING-Version-1", 137681302976475, 39, "Aug 08, 2025")
-addEmote("unnamed", 3716636630, 39, "Aug 08, 2025")
-addEmote("Crossed-Arm-Hip-Sway", 122545939134570, 39, "Aug 08, 2025")
-addEmote("Shy-Doll-Cute-Standing-Idle-Profile-Pose", 115140876718590, 39, "Aug 08, 2025")
-addEmote("Cute-Sit", 82254629180336, 39, "Aug 08, 2025")
-addEmote("sharps-No-Hands-dance", 130809010930827, 39, "Aug 08, 2025")
-addEmote("Cut-Water-Summer-Dance", 133057926120618, 39, "Aug 08, 2025")
-addEmote("Jumpstyle", 92031196891153, 39, "Aug 08, 2025")
-addEmote("MM2-fake-dead-troll", 131830337253229, 39, "Aug 08, 2025")
-addEmote("I-CAME-TO-GROOVE", 126910355078348, 39, "Aug 08, 2025")
-addEmote("Stranger-Things-Vecna-Kill-Animation-Emote-Bone", 127869514812004, 39, "Aug 08, 2025")
-addEmote("Golden-freddy-idle", 140677562143416, 39, "Aug 08, 2025")
-addEmote("Gangnam-Style", 130998336536045, 39, "Aug 08, 2025")
-addEmote("Heart", 84396003438766, 39, "Aug 08, 2025")
-addEmote("Baby-Queen-Strut", 14353425085, 39, "Aug 08, 2025")
-addEmote("Scene-Pose", 139344101676103, 39, "Aug 08, 2025")
-addEmote("Mesmerizer", 92707348383277, 39, "Aug 08, 2025")
-addEmote("Victory-Dance", 15506503658, 39, "Aug 08, 2025")
-addEmote("Vecna-Ascension", 140009431016962, 39, "Aug 08, 2025")
-addEmote("Vecna-Kill-Stranger-Things", 92263625511322, 39, "Aug 08, 2025")
-addEmote("Cute-Needy-Shake-Dance", 101044624010591, 39, "Aug 08, 2025")
-addEmote("Hide-INVISIBLE", 75549480144700, 39, "Aug 08, 2025")
-addEmote("Aura-Float", 114469314321726, 39, "Aug 08, 2025")
-addEmote("Inactivity-With-Arms-Crossed", 108771805233715, 39, "Aug 08, 2025")
-addEmote("Lush-Life", 138629137053256, 39, "Aug 08, 2025")
-addEmote("ORIGINAL-I-Want-Money-What-You-Want-EMOVA", 128258195574116, 39, "Aug 08, 2025")
-addEmote("Cute-n-shy-Idle-Emote-Profile-Pose", 135994700702758, 39, "Aug 08, 2025")
-addEmote("Parkour-Dance", 107950776282890, 39, "Aug 08, 2025")
-addEmote("Very-Honored-One-Gojo-Pose-Emote", 116282660846752, 39, "Aug 08, 2025")
-addEmote("Cute-Bouncy-Hip-Shake-Dance", 136548585666220, 39, "Aug 08, 2025")
-addEmote("Jiggly-Shake-Dance", 112601777763518, 39, "Aug 08, 2025")
-addEmote("Umamusume-Dance", 130838810836830, 39, "Aug 08, 2025")
-addEmote("Fashionable-Pretty-Posing", 74039811415098, 39, "Aug 08, 2025")
-addEmote("BEST-Rakai-Emote", 88486801093777, 39, "Aug 08, 2025")
-addEmote("Street-Walks", 86016661283748, 39, "Aug 08, 2025")
-addEmote("Back-Dance-Trend", 80242782087423, 39, "Aug 08, 2025")
-addEmote("Hug", 90892690280238, 39, "Aug 08, 2025")
-addEmote("Horse-Riding", 139922355534092, 39, "Aug 08, 2025")
-addEmote("Head-Pat-High-Matching-Set", 120833029935011, 39, "Aug 08, 2025")
-addEmote("Backflip", 91583499354581, 39, "Aug 08, 2025")
-addEmote("I-see-Kareem-Groove", 75367995814880, 39, "Aug 08, 2025")
-addEmote("cute-knee-sit-idle-pose", 72753598082403, 39, "Aug 08, 2025")
-addEmote("V-Pose-Tommy-Hilfiger", 10214418283, 39, "Aug 08, 2025")
-addEmote("Sit", 139621472081340, 39, "Aug 08, 2025")
-addEmote("Sonic-Waiting-Idle-Foot-Tapping", 111788328933019, 39, "Aug 08, 2025")
-addEmote("CUTE-Catwalk-Walk-Girly", 131907146446807, 39, "Aug 08, 2025")
-addEmote("Realistic-Fake-Dead", 126053460371393, 39, "Aug 08, 2025")
-addEmote("Spice-Happy-Jumping", 133319600812587, 39, "Aug 08, 2025")
-addEmote("Vector-Dance-Oh-Yeah", 114992341935228, 39, "Aug 08, 2025")
-addEmote("California-Girls", 130248288787333, 39, "Aug 08, 2025")
-addEmote("cutesy-leaning-in-pose", 136029517194508, 39, "Aug 08, 2025")
-addEmote("KSI-Wake-Up-Call", 107043196201393, 39, "Aug 08, 2025")
-addEmote("Shake-That-THANG", 105348176695291, 39, "Aug 08, 2025")
-addEmote("Floating-Throne-Aura-Pose", 93443111556634, 39, "Aug 08, 2025")
-addEmote("Boogie-Down", 139570238573569, 39, "Aug 08, 2025")
-addEmote("e-orbit", 91729309021707, 39, "Aug 08, 2025")
-addEmote("cute-kawaii-hugging-and-kicking-feet", 117617643410205, 39, "Aug 08, 2025")
-addEmote("invisible-me", 116830785054323, 39, "Aug 08, 2025")
-addEmote("Denji-Dance", 126177445687241, 39, "Aug 08, 2025")
-addEmote("the-moons-majestic-float", 100291371371, 39, "Aug 08, 2025")
-addEmote("Stylish-Sit", 112035743224829, 39, "Aug 08, 2025")
-addEmote("Hands-Up", 108894965141226, 39, "Aug 08, 2025")
-addEmote("Needy-Balance", 128495402778736, 39, "Aug 08, 2025")
-addEmote("True-Heart", 103168660352906, 39, "Aug 08, 2025")
-addEmote("Hakari-Dance-FORSAKEN", 98901420955781, 39, "Aug 08, 2025")
-addEmote("Needy-Circle-Shake-OG", 120674455567362, 39, "Aug 08, 2025")
-addEmote("10K-Full-Masked-Mark-Pose-Day-3-Invincible", 100184686550276, 39, "Aug 08, 2025")
-addEmote("Angel-Flying", 102256275785620, 39, "Aug 08, 2025")
-addEmote("Agnes-Tachyons-Low-Cortisol-Dance-In-Tempo", 112396548575695, 39, "Aug 08, 2025")
-addEmote("Boxing", 117648669357990, 39, "Aug 08, 2025")
-addEmote("Arms-Crossed-Arms-Emote", 120083676685180, 39, "Aug 08, 2025")
-addEmote("TWICE-The-Feels", 12874468267, 39, "Aug 08, 2025")
-addEmote("KATSEYE-Gnarly-Dance-Break", 115663351458368, 39, "Aug 08, 2025")
-addEmote("Wall-Lean", 88969192102242, 39, "Aug 08, 2025")
-addEmote("Another-Jersey-Dance", 70992911118180, 39, "Aug 08, 2025")
-addEmote("New-Jeans-Hype-Boy-Dance", 77813688815637, 39, "Aug 08, 2025")
-addEmote("Gojo-Dead", 123470584988273, 39, "Aug 08, 2025")
-addEmote("MM2-Dead", 139859849852362, 39, "Aug 08, 2025")
-addEmote("unnamed", 3762654854, 39, "Aug 08, 2025")
-addEmote("Upside-down-Floating-Aura", 115701544797833, 39, "Aug 08, 2025")
-addEmote("unnamed", 5917570207, 39, "Aug 08, 2025")
-addEmote("Michael-Myers-Pull-Dont-Hide-SHAKE-THAT-THANG", 116910531688978, 39, "Aug 08, 2025")
-addEmote("cutest-doll-alive-idle-pose", 120609908538791, 39, "Aug 08, 2025")
-addEmote("Strutting-fashion-catwalk", 96086661098597, 39, "Aug 08, 2025")
-addEmote("Reze-Demon-bomb-Irish-Out-dance", 78554908864502, 39, "Aug 08, 2025")
-addEmote("Freddy-Fazbear", 77781675717382, 39, "Aug 08, 2025")
-addEmote("Katseye-Gnarly-Pop-Dance-Emote", 100829635809504, 39, "Aug 08, 2025")
-addEmote("Triple-Roundhouse-Kick", 107652660092239, 39, "Aug 08, 2025")
-addEmote("NEW-MM2-Fake-Dead-Emote", 94192417394459, 39, "Aug 08, 2025")
-addEmote("unnamed", 3823158750, 39, "Aug 08, 2025")
-addEmote("Speakerman-Dance", 116622848811955, 39, "Aug 08, 2025")
-addEmote("Rakai-Emote", 135686271244127, 39, "Aug 08, 2025")
-addEmote("BIGGEST-TALLEST-Ancient-Robloxian-GLITCH", 137432224827301, 39, "Aug 08, 2025")
-addEmote("meow-kitty-cat-pose-3", 79458008243992, 39, "Aug 08, 2025")
-addEmote("Gokus-Warmup", 108013663975520, 39, "Aug 08, 2025")
-addEmote("Columbina-Banner-Cute-Pose-Genshin", 113128453547919, 39, "Aug 08, 2025")
-addEmote("Sleeping-Sideways", 113546798537900, 39, "Aug 08, 2025")
-addEmote("Hype-Boy-NewJeans", 122829513155529, 39, "Aug 08, 2025")
-addEmote("kawaii-cute-pose", 99820024190123, 39, "Aug 08, 2025")
-addEmote("BEST-Cry-for-me-IronMouse-Emote", 107250395265289, 39, "Aug 08, 2025")
-addEmote("Cute-Head-Tilt-Idle-Pose", 114854634677146, 39, "Aug 08, 2025")
-addEmote("Big-G-Bounce", 70975021709810, 39, "Aug 08, 2025")
-addEmote("Coco-Chanel-Dance", 77712734819728, 39, "Aug 08, 2025")
-addEmote("Gojo-Aka-Stance", 87282253113789, 39, "Aug 08, 2025")
-addEmote("Luffy-Gear-5-Laugh-High-Quality", 106008592717540, 39, "Aug 08, 2025")
-addEmote("Electro-Shuffle", 96426537876059, 39, "Aug 08, 2025")
-addEmote("Honor-Knight-Kneel", 103663987050338, 39, "Aug 08, 2025")
-addEmote("Folks-Drop-Moves", 108148450243742, 39, "Aug 08, 2025")
-addEmote("Low-Cortisol-Dance-Pill", 125822752810863, 39, "Aug 08, 2025")
-addEmote("e-dance1", 122117255044047, 39, "Aug 08, 2025")
-addEmote("Baby-Queen-Face-Frame", 82960976595139, 39, "Aug 08, 2025")
-addEmote("Eleven-Stranger-Things-5", 129735512772535, 39, "Aug 08, 2025")
-addEmote("cute-nezuko-kicks-in-air", 100382290818719, 39, "Aug 08, 2025")
-addEmote("Dare", 105777132167560, 39, "Aug 08, 2025")
-addEmote("Sit-Comfy-Idle", 91223337249721, 39, "Aug 08, 2025")
-addEmote("R15-Lag-Run-In-Place", 135972207788206, 39, "Aug 08, 2025")
-addEmote("Creepy-Ventriloquist-Puppet", 95800106960533, 39, "Aug 08, 2025")
-addEmote("withered-animatronic-glitching", 82811393594073, 39, "Aug 08, 2025")
-addEmote("Bubbly-Sit-3-0", 82070133181200, 39, "Aug 08, 2025")
-addEmote("Jumpstyle-Dance", 75044579039280, 39, "Aug 08, 2025")
-addEmote("KATSEYE-TOUCH", 73240117461226, 39, "Aug 08, 2025")
-addEmote("Sonic-Adventure-Pose", 134310009143544, 39, "Aug 08, 2025")
-addEmote("FNaF-Jumpscare", 114306032029835, 39, "Aug 08, 2025")
-addEmote("i-dle-Good-Thing-Miyeon", 79310701050039, 39, "Aug 08, 2025")
-addEmote("OG-Military-Dance", 79318911527752, 39, "Aug 08, 2025")
-addEmote("Like-Jennie-Dance-from-JENNIE", 92224509275999, 39, "Aug 08, 2025")
-addEmote("Toot-it-up-big-boogie", 90195580843776, 39, "Aug 08, 2025")
-addEmote("Invisible", 128595337792281, 39, "Aug 08, 2025")
-addEmote("cute-bossy-girl-pose", 135078245258688, 39, "Aug 08, 2025")
-addEmote("Druski-Dance", 120990801438458, 39, "Aug 08, 2025")
-addEmote("Sponge-Dance", 127562928814775, 39, "Aug 08, 2025")
-addEmote("murder-drone-gun-shooting", 100945028567309, 39, "Aug 08, 2025")
-addEmote("Relaxed-Sit", 99568437064777, 39, "Aug 08, 2025")
-addEmote("Druski-Pop-Out", 98405298116702, 39, "Aug 08, 2025")
-addEmote("kawaii-plushie-hug-idle-pose", 110116680249979, 39, "Aug 08, 2025")
-addEmote("Hands-in-pockets-Idle-pose", 73197645333580, 39, "Aug 08, 2025")
-addEmote("Push-Up", 98401523334482, 39, "Aug 08, 2025")
-addEmote("Atmosphere-Fortnite-FISHER-Kita-Alexander", 115155833649719, 39, "Aug 08, 2025")
-addEmote("Forsaken-Mafiaso-Pose", 121613692928115, 39, "Aug 08, 2025")
-addEmote("Hug", 125491951751014, 39, "Aug 08, 2025")
-addEmote("Aura-Floating-Anime-BEST", 117275009351711, 39, "Aug 08, 2025")
-addEmote("BEST-Big-Guy-Spongebob-Emote", 111199044176736, 39, "Aug 08, 2025")
-addEmote("Nicki-Minaj-Boom-Boom-Boom", 104447515130416, 39, "Aug 08, 2025")
-addEmote("Deltarune-Tenna-Kick", 111434734435321, 39, "Aug 08, 2025")
-addEmote("Frosty-Flair-Tommy-Hilfiger", 10214406616, 39, "Aug 08, 2025")
-addEmote("Graceful-idle-stand", 121368094576793, 39, "Aug 08, 2025")
-addEmote("Shake-A-lot", 126757061236585, 39, "Aug 08, 2025")
-addEmote("Billy-Bounce", 93450937830334, 39, "Aug 08, 2025")
-addEmote("Rakai-Dance", 132617851151069, 39, "Aug 08, 2025")
-addEmote("RAPID-FIRE-Gun-Morph", 73562814360939, 39, "Aug 08, 2025")
-addEmote("Sitting-Sad", 124300863605270, 39, "Aug 08, 2025")
-addEmote("flawless-stretch", 108365468911712, 39, "Aug 08, 2025")
-addEmote("SPIDERMAN-POSE", 112354510576428, 39, "Aug 08, 2025")
-addEmote("Silly-Animals-Dance", 70888470847518, 39, "Aug 08, 2025")
-addEmote("Swinging", 103664927117916, 39, "Aug 08, 2025")
-addEmote("Dancing-with-your-eyes-closed", 129637389787927, 39, "Aug 08, 2025")
-addEmote("Angel-Sleeping-On-Clouds-floating-matching", 73154622529656, 39, "Aug 08, 2025")
-addEmote("Ronaldo-Siuuu-Celebration", 107447321843426, 39, "Aug 08, 2025")
-addEmote("Confident-Needy-Hip-Shake-Dance", 104185522465141, 39, "Aug 08, 2025")
-addEmote("I-See-Kareem-Ice-Cream-Dance", 114627981853628, 39, "Aug 08, 2025")
-addEmote("get-in-dea-bow-dance-trend-OG", 111102342306593, 39, "Aug 08, 2025")
-addEmote("Head-scratches-Head-pats", 123663633846435, 39, "Aug 08, 2025")
-addEmote("head-spin", 140466682449054, 39, "Aug 08, 2025")
-addEmote("Waist-Mover", 84963773283176, 39, "Aug 08, 2025")
-addEmote("Bang-Head-on-Wall", 90144236147420, 39, "Aug 08, 2025")
-addEmote("Hands-Behind-Back", 113307296054375, 39, "Aug 08, 2025")
-addEmote("MEGA-POOPING-AURA", 106880906271071, 39, "Aug 08, 2025")
-addEmote("Cute-Kneeling-Down-Pose", 111296244825220, 39, "Aug 08, 2025")
-addEmote("Make-You-Mine", 104485625389237, 39, "Aug 08, 2025")
-addEmote("cute-sit", 131875333242836, 39, "Aug 08, 2025")
-addEmote("Honored-Gojo-Idle", 128399543093532, 39, "Aug 08, 2025")
-addEmote("Floating-Goddess-Matching-Floating-Adonis", 106454952665088, 39, "Aug 08, 2025")
-addEmote("The-Weeknd-Starboy-Strut", 93848080698617, 39, "Aug 08, 2025")
-addEmote("e-fling-BEST", 77917153071278, 39, "Aug 08, 2025")
-addEmote("Vogue-Dip", 110881393097630, 39, "Aug 08, 2025")
-addEmote("Scene-Roblox-Profile-Pose", 108221503648290, 39, "Aug 08, 2025")
-addEmote("Needy-Bouncy-Circle-Shake-Dance", 84829262714821, 39, "Aug 08, 2025")
-addEmote("OG-shake-dat", 78257055566260, 39, "Aug 08, 2025")
-addEmote("Reze-Head-Drop", 106319524593169, 39, "Aug 08, 2025")
-addEmote("Needy-Bouncy-Circle-Shake-Dance", 130734690490694, 39, "Aug 08, 2025")
-addEmote("Metro-Man-arm-swings", 136271269847411, 39, "Aug 08, 2025")
-addEmote("Kawaii-Headless-Holding-Head-Idle-Emote", 101446789686277, 39, "Aug 08, 2025")
-addEmote("Obby-Head-Original-Emote", 119008007290744, 39, "Aug 08, 2025")
-addEmote("BEST-Chinese-Dance", 97873619254796, 39, "Aug 08, 2025")
-addEmote("e-sit", 129668542320076, 39, "Aug 08, 2025")
-addEmote("I-See-Kareem-Dance", 100738069927436, 39, "Aug 08, 2025")
-addEmote("R6-Happy-Halloween-Junky-Dance", 99824709685353, 39, "Aug 08, 2025")
-addEmote("Levitation-Idle-Emote-2", 111499780397123, 39, "Aug 08, 2025")
-addEmote("Ya-Ya-Ying-Emote", 112401736043867, 39, "Aug 08, 2025")
-addEmote("Real-Drill-Emote", 84358634772535, 39, "Aug 08, 2025")
-addEmote("Catwalk-Walk", 90842406727178, 39, "Aug 08, 2025")
-addEmote("zesty-sturdy", 136037836393259, 39, "Aug 08, 2025")
-addEmote("Happy-Hula", 113863828896103, 39, "Aug 08, 2025")
-addEmote("Slow-Mo-Backflip-IShowSpeed-Flip-NEW", 86617727183442, 39, "Aug 08, 2025")
-addEmote("Chk-Chk-Boom-Stray-kids", 95574717600502, 39, "Aug 08, 2025")
-addEmote("Nagi-Seishiros-Celebration", 94925651501842, 39, "Aug 08, 2025")
-addEmote("e-fly", 90385667351403, 39, "Aug 08, 2025")
-addEmote("Sturdy-Dance", 85608190427964, 39, "Aug 08, 2025")
-addEmote("color-mixing-3-0-OG", 95881746966543, 39, "Aug 08, 2025")
-addEmote("Vem-ca-nenem", 114625666693684, 39, "Aug 08, 2025")
-addEmote("KAPOW-boxing-fighting-punching", 126475463257664, 39, "Aug 08, 2025")
-addEmote("TYLA-CHANEL-TIKTOK-DANCE", 131260558736428, 39, "Aug 08, 2025")
-addEmote("Laughing-It-Up-Emote", 122240620529815, 39, "Aug 08, 2025")
-addEmote("Halloween-Headless-Effortless-Aura", 94684994062212, 39, "Aug 08, 2025")
-addEmote("Uzi-Quickstep-Top-Rock", 89982755945108, 39, "Aug 08, 2025")
-addEmote("Iconic-Fashion-Model-Idle-Pose", 80004965633316, 39, "Aug 08, 2025")
-addEmote("BEST-Rampage-Dance", 130425635204539, 39, "Aug 08, 2025")
-addEmote("Floating-Aura-Pose", 99436360152977, 39, "Aug 08, 2025")
-addEmote("Buss-It", 131407261984740, 39, "Aug 08, 2025")
-addEmote("Mm2-Fake-Dead", 115791293073752, 39, "Aug 08, 2025")
-addEmote("Car-Pose-Crossed-Arms-Lean-1-0", 91750347528761, 39, "Aug 08, 2025")
-addEmote("R6-Die-of-Death-Squingle-Emote", 120729591181174, 39, "Aug 08, 2025")
-addEmote("Michael-Jackson", 122773107025712, 39, "Aug 08, 2025")
-addEmote("No-Head-Aura-Headless", 119380772256211, 39, "Aug 08, 2025")
-addEmote("Cute-Needy-Jiggly-Shake-Dance", 94282969676283, 39, "Aug 08, 2025")
-addEmote("Bust-A-Move", 80984120283465, 39, "Aug 08, 2025")
-addEmote("Otsukare-summer", 111032510525800, 39, "Aug 08, 2025")
-addEmote("CHEAP-Baby-Boo-Dance", 102762688954029, 39, "Aug 08, 2025")
-addEmote("Absolute-Sadness", 92893440808720, 39, "Aug 08, 2025")
-addEmote("CRY-FOR-ME-WA-WA-WA-ironmouse", 137589172925342, 39, "Aug 08, 2025")
-addEmote("Tall", 104614476333324, 39, "Aug 08, 2025")
-addEmote("KATSEYE-Debut", 87052392132964, 39, "Aug 08, 2025")
-addEmote("Miss-The-Quiet-BEST", 136936175263593, 39, "Aug 08, 2025")
-addEmote("Matching-Hug-1", 83878498166514, 39, "Aug 08, 2025")
-addEmote("Big-G-Rilla-Step", 78512766320761, 39, "Aug 08, 2025")
-addEmote("Breaking-News", 86357701927495, 39, "Aug 08, 2025")
-addEmote("7-Rings-Dance", 127478024269658, 39, "Aug 08, 2025")
-addEmote("FF-LOL-Laugh", 129709531895539, 39, "Aug 08, 2025")
-addEmote("Mae-Stephens-Piano-Hands", 16553249658, 39, "Aug 08, 2025")
-addEmote("NEW-Runway-Diva", 110724441263151, 39, "Aug 08, 2025")
-addEmote("Angry-Idle", 91171596265030, 39, "Aug 08, 2025")
-addEmote("67-Six-Seven", 92118471015650, 39, "Aug 08, 2025")
-addEmote("Vem-Ca-N-nem-roblox-dance", 95077257202379, 39, "Aug 08, 2025")
-addEmote("Popular", 90880350857136, 39, "Aug 08, 2025")
-addEmote("Dont-Start-Now-Dua-Lipa", 72150908678645, 39, "Aug 08, 2025")
-addEmote("Deep-Handstand", 126841464304530, 39, "Aug 08, 2025")
-addEmote("FNAF-Burger-King-BK-Worker-Cringe-Poses", 126292183096601, 39, "Aug 08, 2025")
-addEmote("Griddy", 106715239721951, 39, "Aug 08, 2025")
-addEmote("MM2-Fake-Dead-8", 112853235929871, 39, "Aug 08, 2025")
-addEmote("Spin-Around-with-a-Friend-Matching-Original", 74809337211634, 39, "Aug 08, 2025")
-addEmote("Cute-Floating-Fly", 138591023414678, 39, "Aug 08, 2025")
-addEmote("Big-Guy-Ice-Spice-Spongebob-Emote", 88312828363279, 39, "Aug 08, 2025")
-addEmote("Needy-Circle-Shake-OG", 138909713751559, 39, "Aug 08, 2025")
-addEmote("Aura-Idle", 82096188761745, 39, "Aug 08, 2025")
-addEmote("Confess-to-Me", 105722319548703, 39, "Aug 08, 2025")
-addEmote("Cute-Cat-Pose-Stretching", 83317461794376, 39, "Aug 08, 2025")
-addEmote("headless", 72085274202521, 39, "Aug 08, 2025")
-addEmote("Go-Mufasa", 94118707925458, 39, "Aug 08, 2025")
-addEmote("e-Fly-Admin-Troll", 86509596528246, 39, "Aug 08, 2025")
-addEmote("Piggyback-Ride-V1-MATCHING", 123355126614341, 39, "Aug 08, 2025")
-addEmote("Voy-todo-de-LV", 135700126407255, 39, "Aug 08, 2025")
-addEmote("Sukuna-Aura-Pose", 122409062451923, 39, "Aug 08, 2025")
-addEmote("Six-Little-Eggs-Groove", 123988879773845, 39, "Aug 08, 2025")
-addEmote("OneyPlays-Dance", 111085939371731, 39, "Aug 08, 2025")
-addEmote("Metal-Sonic-Idle-Foot-Tapping", 94335035674143, 39, "Aug 08, 2025")
-addEmote("Lightning-kicks", 73314763197767, 39, "Aug 08, 2025")
-addEmote("Hugh-Morris-I-feel-a-bit-more-like-myself", 77844281301509, 39, "Aug 08, 2025")
-addEmote("JUMPSTYLE-FALL-FROM-THE-SKY", 85528043259864, 39, "Aug 08, 2025")
-addEmote("Naruto-Run", 120668080412453, 39, "Aug 08, 2025")
-addEmote("Chill-Sit", 79192067640111, 39, "Aug 08, 2025")
-addEmote("Ima-sit-back-Baddie-Emote", 74726067041025, 39, "Aug 08, 2025")
-addEmote("Cuco-Levitate", 15698511500, 39, "Aug 08, 2025")
-addEmote("Skeleton-Banging-Shield-FULL-VER", 84422432225920, 39, "Aug 08, 2025")
-addEmote("Rakai-Emote", 116926550255088, 39, "Aug 08, 2025")
-addEmote("BEST-Bakugo-Victory-Pose-R6", 73367008285102, 39, "Aug 08, 2025")
-addEmote("Worm-Spin-Idle-Endless", 85901237132360, 39, "Aug 08, 2025")
-addEmote("kawaii-cute-cat-girl-pose-idle", 138487798883208, 39, "Aug 08, 2025")
-addEmote("cute-standing-idle-pose", 82392144297414, 39, "Aug 08, 2025")
-addEmote("Michael-Myers-Goofy-Shake-Dance-ORIGINAL", 122090251208106, 39, "Aug 08, 2025")
-addEmote("Take-The-L-Meme-Emote", 133545170540942, 39, "Aug 08, 2025")
-addEmote("Say-The-Word-On-Beat", 124952219762093, 39, "Aug 08, 2025")
-addEmote("Bouncy-anime-shake", 98451334551447, 39, "Aug 08, 2025")
-addEmote("LIMITED-Cute-Bubbly-Sit-Kawaii-Love-Sway", 71020762961324, 39, "Aug 08, 2025")
-addEmote("Michael-Jackson-Anti-Gravity-Lean", 104974397351883, 39, "Aug 08, 2025")
-addEmote("Body-Phone", 107521111297353, 39, "Aug 08, 2025")
-addEmote("Logan-Paul-Splits", 135583314999205, 39, "Aug 08, 2025")
-addEmote("Eleven-Wipes-Blood", 106321426291108, 39, "Aug 08, 2025")
-addEmote("unnamed", 3576717965, 39, "Aug 08, 2025")
-addEmote("Stranger-things", 100135446186821, 39, "Aug 08, 2025")
-addEmote("Hug-Player-2", 105879715898474, 39, "Aug 08, 2025")
-addEmote("Mikus-Mesmerizer", 83716500004313, 39, "Aug 08, 2025")
-addEmote("sponge-dance", 76566714680805, 39, "Aug 08, 2025")
-addEmote("cute-bossy-sassy-girl-idle-pose", 137909901344953, 39, "Aug 08, 2025")
-addEmote("Arthur-Morgan-Coughing", 84293478473291, 39, "Aug 08, 2025")
-addEmote("Sit", 127998433031434, 39, "Aug 08, 2025")
-addEmote("Michael-Myers", 111606146189778, 39, "Aug 08, 2025")
-addEmote("Meow-Meow", 71666111389227, 39, "Aug 08, 2025")
-addEmote("e-invisible", 81231476708586, 39, "Aug 08, 2025")
-addEmote("OG-brooklyn-pop-kawaii-hip-swing-dance", 104060042886647, 39, "Aug 08, 2025")
-addEmote("Billy-Bounce-2-0", 79167827943499, 39, "Aug 08, 2025")
-addEmote("MM2-Dead-Troll", 95877955786500, 39, "Aug 08, 2025")
-addEmote("I-WANNA-RUN-AWAY", 96361347184349, 39, "Aug 08, 2025")
-addEmote("Mannrobics-TF2", 83702306317443, 39, "Aug 08, 2025")
-addEmote("MM2-fake-dead-troll", 110508042978165, 39, "Aug 08, 2025")
-addEmote("Naoyas-Hair-Flick-Jujutsu-Kaisen", 133934304718353, 39, "Aug 08, 2025")
-addEmote("Nonchalant-Aura-Filled-Dance", 80035199697503, 39, "Aug 08, 2025")
-addEmote("unnamed", 4849499887, 39, "Aug 08, 2025")
-addEmote("walk-LAG", 139238382218654, 39, "Aug 08, 2025")
-addEmote("Chinese-Dance", 120605439830304, 39, "Aug 08, 2025")
-addEmote("Alo-Yoga-Pose-Lotus-Position", 12507097350, 39, "Aug 08, 2025")
-addEmote("True-Heart", 109608096496039, 39, "Aug 08, 2025")
-addEmote("Work-It", 127422170075608, 39, "Aug 08, 2025")
-addEmote("MM2-Dead-Troll-Back-V2", 98656161779096, 39, "Aug 08, 2025")
-addEmote("Cat-Pose", 83894207122751, 39, "Aug 08, 2025")
-addEmote("Baby-Queen-Bouncy-Twirl", 105545983526812, 39, "Aug 08, 2025")
-addEmote("67", 120007956256550, 39, "Aug 08, 2025")
-addEmote("Springlock-Animatronic", 93454485169561, 39, "Aug 08, 2025")
-addEmote("unnamed", 7466046574, 39, "Aug 08, 2025")
-addEmote("JOJO-Pose-Jotaro", 104929891852793, 39, "Aug 08, 2025")
-addEmote("e-Dance2-R6", 114061214009705, 39, "Aug 08, 2025")
-addEmote("Forsaken-Guest-666-Furry-Old-Running-Animation", 128650099590921, 39, "Aug 08, 2025")
-addEmote("Guts-Blackpowder-G-B-Soldier-Broken-Leg", 139358744018569, 39, "Aug 08, 2025")
-addEmote("Yuji-Itadori-vs-Mahito-Skyfall-Walk-Sukuna-Gojo", 107775678918392, 39, "Aug 08, 2025")
-addEmote("Forsaken-c00lkidd-Walk", 103108206614856, 39, "Aug 08, 2025")
-addEmote("Knife-ENHYPEN", 103137318710787, 39, "Aug 08, 2025")
-addEmote("Gnarly-Gang-Gang-Gang-Dance", 79596845539490, 39, "Aug 08, 2025")
-addEmote("Cute-Bouncy-Needy-Shake-Dance", 92213847369194, 39, "Aug 08, 2025")
-addEmote("R6-Subject-Three-Forsaken", 95568556018445, 39, "Aug 08, 2025")
-addEmote("LIMITED-Relaxed-Float-Aura", 110591390100768, 39, "Aug 08, 2025")
-addEmote("Stranger-Things", 71912141865439, 39, "Aug 08, 2025")
-addEmote("Spicy-Needy-Shake-Dance", 100235448908778, 39, "Aug 08, 2025")
-addEmote("Laying-Down-Splits-Pose", 119973148778428, 39, "Aug 08, 2025")
-addEmote("Headless-Aura-fly-pose-idle", 89463618231199, 39, "Aug 08, 2025")
-addEmote("Halloween-Ghost-Float", 82736455463728, 39, "Aug 08, 2025")
-addEmote("Dab-Classic", 10293847566547, 39, "Aug 08, 2025")
-    local function EmotesLoaded()
-        for _, loaded in pairs(LoadedEmotes) do
-            if not loaded then
-                return false
-            end
-        end
-        return true
-    end
-    while not EmotesLoaded() do
-        task.wait()
-    end
-    Loading:Destroy()
-    table.sort(Emotes, function(a, b)
-        return a.name:lower() < b.name:lower()
-    end)
-    if isfile("FavoritedEmotes.txt") then
-        local success, data = pcall(function()
-            return HttpService:JSONDecode(readfile("FavoritedEmotes.txt"))
-        end)
-        if success and data then
-            FavoritedEmotes = data
-        else
-            FavoritedEmotes = {}
-        end
-    else
-        writefile("FavoritedEmotes.txt", HttpService:JSONEncode(FavoritedEmotes))
-    end
-    local UpdatedFavorites = {}
-    for _, id in pairs(FavoritedEmotes) do
-        if typeof(id) == "number" then
-            table.insert(UpdatedFavorites, id)
-        elseif typeof(id) == "string" then
-            for _, emote in pairs(Emotes) do
-                if emote.name == id then
-                    table.insert(UpdatedFavorites, emote.id)
-                    break
-                end
-            end
-        end
-    end
-    if #UpdatedFavorites > 0 then
-        FavoritedEmotes = UpdatedFavorites
-        writefile("FavoritedEmotes.txt", HttpService:JSONEncode(FavoritedEmotes))
-    end
-    local function CharacterAdded(Character)
-        for _, v in pairs(Frame:GetChildren()) do
-            if not v:IsA("UIGridLayout") then
-                v:Destroy()
-            end
-        end
-        local Humanoid = WaitForChildOfClass(Character, "Humanoid")
-        local Description = Humanoid:WaitForChild("HumanoidDescription", 5) or Instance.new("HumanoidDescription", Humanoid)
-        local randomButton = Instance.new("TextButton")
-        local ratio = Instance.new("UIAspectRatioConstraint")
-        ratio.AspectType = Enum.AspectType.ScaleWithParentSize
-        ratio.Parent = randomButton
-        randomButton.LayoutOrder = 0
-        randomButton.TextColor3 = Color3.new(1, 1, 1)
-        randomButton.BorderSizePixel = 0
-        randomButton.BackgroundTransparency = 0.5
-        randomButton.BackgroundColor3 = Color3.new(0, 0, 0)
-        randomButton.TextScaled = true
-        randomButton.Text = "Random"
-        randomButton:SetAttribute("name", "")
-        Corner:Clone().Parent = randomButton
-        randomButton.MouseButton1Click:Connect(function()
-            if #Emotes > 0 then
-                local randomEmote = Emotes[math.random(1, #Emotes)]
-                PlayEmote(randomEmote.name, randomEmote.id)
-            end
-        end)
-        randomButton.MouseEnter:Connect(function()
-            EmoteName.Text = "Random"
-        end)
-        randomButton.Parent = Frame
-        for i, Emote in pairs(Emotes) do
-            pcall(function()
-                Description:AddEmote(Emote.name, Emote.id)
-            end)
-            local EmoteButton = Instance.new("ImageButton")
-            local IsFavorited = table.find(FavoritedEmotes, Emote.id)
-            EmoteButton.LayoutOrder = i + ((IsFavorited and 0) or #Emotes)
-            EmoteButton.Name = tostring(Emote.id)
-            EmoteButton:SetAttribute("name", Emote.name)
-            Corner:Clone().Parent = EmoteButton
-            EmoteButton.Image = Emote.icon
-            EmoteButton.BackgroundTransparency = 0.5
-            EmoteButton.BackgroundColor3 = Color3.new(0, 0, 0)
-            EmoteButton.BorderSizePixel = 0
-            ratio:Clone().Parent = EmoteButton
-            local EmoteNumber = Instance.new("TextLabel")
-            EmoteNumber.Name = "number"
-            EmoteNumber.TextScaled = true
-            EmoteNumber.BackgroundTransparency = 1
-            EmoteNumber.TextColor3 = Color3.new(1, 1, 1)
-            EmoteNumber.BorderSizePixel = 0
-            EmoteNumber.AnchorPoint = Vector2.new(0.5, 0.5)
-            EmoteNumber.Size = UDim2.new(0.2, 0, 0.2, 0)
-            EmoteNumber.Position = UDim2.new(0.1, 0, 0.9, 0)
-            EmoteNumber.Text = tostring(i)
-            EmoteNumber.TextXAlignment = Enum.TextXAlignment.Center
-            EmoteNumber.TextYAlignment = Enum.TextYAlignment.Center
-            local UIStroke = Instance.new("UIStroke")
-            UIStroke.Transparency = 0.5
-            UIStroke.Parent = EmoteNumber
-            EmoteNumber.Parent = EmoteButton
-            EmoteButton.Parent = Frame
-            EmoteButton.MouseButton1Click:Connect(function()
-                PlayEmote(Emote.name, Emote.id)
-            end)
-            EmoteButton.MouseEnter:Connect(function()
-                EmoteName.Text = Emote.name
-            end)
-            local Favorite = Instance.new("ImageButton")
-            Favorite.Name = "favorite"
-            Favorite.Image = IsFavorited and FavoriteOn or FavoriteOff
-            Favorite.AnchorPoint = Vector2.new(0.5, 0.5)
-            Favorite.Size = UDim2.new(0.4, 0, 0.4, 0)
-            Favorite.Position = UDim2.new(0.9, 0, 0.9, 0)
-            Favorite.BorderSizePixel = 0
-            Favorite.BackgroundTransparency = 1
-            Favorite.Parent = EmoteButton
-            Favorite.MouseButton1Click:Connect(function()
-                local index = table.find(FavoritedEmotes, Emote.id)
-                if index then
-                    table.remove(FavoritedEmotes, index)
-                    Favorite.Image = FavoriteOff
-                    EmoteButton.LayoutOrder = i + #Emotes
-                else
-                    table.insert(FavoritedEmotes, Emote.id)
-                    Favorite.Image = FavoriteOn
-                    EmoteButton.LayoutOrder = i
-                end
-                pcall(function()
-                    writefile("FavoritedEmotes.txt", HttpService:JSONEncode(FavoritedEmotes))
-                end)
-                if FavoritesFrame.Visible then
-                    EmoteButton.Visible = table.find(FavoritedEmotes, Emote.id) ~= nil
-                end
-            end)
-        end
-        for i = 1, 9 do
-            local filler = Instance.new("Frame")
-            filler.LayoutOrder = 2147483647
-            filler.Name = "filler"
-            filler.BackgroundTransparency = 1
-            filler.BorderSizePixel = 0
-            ratio:Clone().Parent = filler
-            filler.Visible = true
-            filler.Parent = Frame
-            filler.MouseEnter:Connect(function()
-                EmoteName.Text = "Select an Emote"
-            end)
-        end
-    end
-    if LocalPlayer.Character then
-        CharacterAdded(LocalPlayer.Character)
-    end
-    LocalPlayer.CharacterAdded:Connect(CharacterAdded)
-    wait(1)
-    if game.CoreGui:FindFirstChild("Emotes") then
-        game.CoreGui.Emotes.Enabled = true
-    end
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Done!",
-        Text = "Emotes gui is here!",
-        Duration = 10
-    })
-    pcall(function()
-        game.Players.LocalPlayer.PlayerGui.ContextActionGui:Destroy()
-    end)
-end
-do
-    LocalPlayer.Idled:Connect(function()
-        VirtualUser:CaptureController()
-        VirtualUser:ClickButton2(Vector2.new())
-        task.wait(2)
-    end)
-end
-local function startAntiFall(character)
-    if antiFallConnection and antiFallConnection.Connected then
-        antiFallConnection:Disconnect()
-    end
-    antiFallConnection = RunService.Heartbeat:Connect(function()
-        if not antiFallEnabled then return end
-        if not character or not character.Parent then return end
-        local root = character:FindFirstChild("HumanoidRootPart")
-        local humanoid = character:FindFirstChildOfClass("Humanoid")
-        if not root or not humanoid or humanoid.Health <= 0 then return end
-        local respawnPos, baseY = getRespawnPosition()
-        if root.Position.Y < baseY then
-            root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
-            root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
-            character:PivotTo(CFrame.new(respawnPos))
-        end
-    end)
-end
-local function stopAntiFall()
-    if antiFallConnection and antiFallConnection.Connected then
-        antiFallConnection:Disconnect()
-        antiFallConnection = nil
-    end
-end
--- Unanchor
-local function cancelAnchored()
-    local character = LocalPlayer.Character
-    if character then
-        for _, part in ipairs(character:GetChildren()) do
-            if part:IsA("BasePart") then
-                part.Anchored = false
-            end
-        end
-        Message("Unanchor", "All character parts have been unanchored", 2)
-    else
-        Message("Unanchor", "Character not found", 3)
-    end
-end
--- View Player Data
-local function loadAndRunPlayerDataScript()
-    local localization = {
-        MaxSize = "MaxSize",
-        Speed = "Speed",
-        Multiplier = "Multiplier",
-        EatSpeed = "EatSpeed",
-    }
-    local function sizeGrowth(level)
-        return math.floor(((level + 0.5) ^ 2 - 0.25) / 2 * 100)
-    end
-    local function speedGrowth(level)
-        return math.floor(level * 2 + 10)
-    end
-    local function multiplierGrowth(level)
-        return math.floor(level)
-    end
-    local function eatSpeedGrowth(level)
-        return math.floor((1 + (level - 1) * 0.2) * 10) / 10
-    end
-    local function sizePrice(level)
-        return math.floor(level ^ 3 / 2) * 20
-    end
-    local function speedPrice(level)
-        return math.floor((level * 3) ^ 3 / 200) * 1000
-    end
-    local function multiplierPrice(level)
-        return math.floor((level * 10) ^ 3 / 200) * 1000
-    end
-    local function eatSpeedPrice(level)
-        return math.floor((level * 10) ^ 3 / 200) * 2000
-    end
-    local growthFunctions = {
-        MaxSize = sizeGrowth,
-        Speed = speedGrowth,
-        Multiplier = multiplierGrowth,
-        EatSpeed = eatSpeedGrowth,
-    }
-    local priceFunctions = {
-        MaxSize = sizePrice,
-        Speed = speedPrice,
-        Multiplier = multiplierPrice,
-        EatSpeed = eatSpeedPrice,
-    }
-    local function showPlayerData()
-        print("=======================================")
-        print("Viewing player data")
-        print("=======================================")
-        for _, player in Players:GetPlayers() do
-            print()
-            print("playerÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¼ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡" .. player.Name)
-            print("=======================================")
-            local hasUpgrades = false
-            if player.Upgrades then
-                for _, upg in player.Upgrades:GetChildren() do
-                    hasUpgrades = true
-                    local content = "  " .. localization[upg.Name] .. "ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¼ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡"
-                    local cost = 0
-                    for l = 2, upg.Value do
-                        cost += priceFunctions[upg.Name](l)
-                    end
-                    content = content .. " " .. upg.Value .. "levelÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¼ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Âº"
-                    content = content .. " " .. growthFunctions[upg.Name](upg.Value) .. "valueÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¼ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Âº"
-                    content = content .. " " .. cost .. "cost"
-                    print(content)
-                end
-            end
-            if not hasUpgrades then
-                print("  No upgrade data available at the moment")
-            end
-        end
-        print("=======================================")
-        print("Data viewing completed")
-        print("=======================================")
-        pcall(function()
-            game.StarterGui:SetCore("DevConsoleVisible", true)
-        end)
-    end
-    showPlayerData()
-    Message("View Player Data", "Data loaded successfully", 2)
-end
--- No Slip
-local function toggleSlippageElimination(enabled)
-    if enabled then
-        if slippageConnection then
-            slippageConnection:Disconnect()
-            slippageConnection = nil
-        end
-        slippageEliminationEnabled = true
-        slippageConnection = game:GetService("RunService").RenderStepped:Connect(function()
-            if not slippageEliminationEnabled then return end
-            local character = LocalPlayer.Character
-            if not character then return end
-            local humanoid = character:FindFirstChildOfClass("Humanoid")
-            local rootPart = character:FindFirstChild("HumanoidRootPart")
-            if not humanoid or not rootPart then return end
-            local moveDirection = humanoid.MoveDirection
-            local maxSpeed = humanoid.WalkSpeed
-            local targetVelocity = moveDirection * maxSpeed
-            if moveDirection.Magnitude > 0 then
-                currentVelocity = currentVelocity:Lerp(targetVelocity, ACCELERATION)
-            else
-                currentVelocity = currentVelocity:Lerp(Vector3.new(0, 0, 0), DECELERATION)
-            end
-            local rootVelocity = rootPart.Velocity
-            rootPart.Velocity = Vector3.new(currentVelocity.X, rootVelocity.Y, currentVelocity.Z)
-        end)
-        Message("No Slip", "No Slip enabled", 2)
-    else
-        -- CloseNo Slip
-        slippageEliminationEnabled = false
-        if slippageConnection then
-            slippageConnection:Disconnect()
-            slippageConnection = nil
-        end
-        Message("No Slip", "No Slip disabled", 2)
-    end
-end
--- Gravity Lock
--- Preserve the gravity value from immediately before activation and restore it
--- when switched OFF. Do not assume Roblox's default is always 196.2.
-local gravityBeforeLock = nil
-
-local function toggleGravityLock(enabled)
-    if enabled then
-        if gravityLockEnabled then
-            return
-        end
-
-        local readOK, currentGravity = pcall(function()
-            return workspace.Gravity
-        end)
-        if readOK and type(currentGravity) == "number" then
-            gravityBeforeLock = currentGravity
-        else
-            gravityBeforeLock = nil
-        end
-
-        gravityLockEnabled = true
-        gravityLockConnection = task.spawn(function()
-            while gravityLockEnabled do
-                pcall(function()
-                    workspace.Gravity = 99999999
-                end)
-                task.wait(0.1)
-            end
-        end)
-        Message("Gravity Lock", "Gravity Lock enabled", 2)
-    else
-        gravityLockEnabled = false
-        if gravityLockConnection then
-            pcall(task.cancel, gravityLockConnection)
-            gravityLockConnection = nil
-        end
-
-        if gravityBeforeLock ~= nil then
-            local restoreValue = gravityBeforeLock
-            gravityBeforeLock = nil
-            pcall(function()
-                workspace.Gravity = restoreValue
-            end)
-        end
-        Message("Gravity Lock", "Gravity Lock disabled", 2)
-    end
-end
-local function grabForwardObject()
-    local character = LocalPlayer.Character
-    if not character then return end
-    local events = character:FindFirstChild("Events")
-    if not events then return end
-    local grabEvent = events:FindFirstChild("Grab")
-    if not grabEvent then return end
-    grabEvent:FireServer(false, false, true)
-end
-local function CreateContinuousGrabUI()
-    if continuousGrabUI then
-        continuousGrabUI:Destroy()
-        continuousGrabUI = nil
-    end
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "ContinuousGrabUI"
-    gui.ResetOnSpawn = false
-    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    gui.Enabled = true
-    gui.IgnoreGuiInset = true
-    pcall(function()
-        gui.Parent = CoreGui
-    end)
-    if gui.Parent ~= CoreGui then
-        gui.Parent = PlayerGui
-    end
-    local mainFrame = Instance.new("Frame")
-    mainFrame.Name = "mainFrame"
-    mainFrame.Parent = gui
-    mainFrame.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-    mainFrame.BorderSizePixel = 0
-    mainFrame.Position = UDim2.new(0.5, -80, 0.85, -60)
-    mainFrame.Size = UDim2.new(0, 160, 0, 50)
-    mainFrame.Active = true
-    mainFrame.Draggable = false
-    mainFrame.ClipsDescendants = true
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 10)
-    corner.Parent = mainFrame
-    local shadow = Instance.new("UIStroke")
-    shadow.Color = Color3.fromRGB(0, 0, 0)
-    shadow.Transparency = 0.6
-    shadow.Thickness = 5
-    shadow.Parent = mainFrame
-    local grabButton = Instance.new("TextButton")
-    grabButton.Name = "grabButton"
-    grabButton.Parent = mainFrame
-    grabButton.BackgroundColor3 = Color3.fromRGB(60, 180, 60)
-    grabButton.BorderSizePixel = 0
-    grabButton.Size = UDim2.new(1, 0, 1, 0)
-    grabButton.Position = UDim2.new(0, 0, 0, 0)
-    grabButton.Font = Enum.Font.SourceSansBold
-    grabButton.Text = "Press F to Grab"
-    grabButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-    grabButton.TextSize = 18
-    grabButton.ZIndex = 2
-    local buttonCorner = Instance.new("UICorner")
-    buttonCorner.CornerRadius = UDim.new(0, 10)
-    buttonCorner.Parent = grabButton
-    local dragging = false
-    local dragStart = Vector2.new()
-    local startPos = UDim2.new()
-    local clickStarted = false
-    local clickStartPos = Vector2.new()
-    grabButton.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            clickStarted = true
-            dragStart = input.Position
-            clickStartPos = input.Position
-            startPos = mainFrame.Position
-            UserInputService.MouseIconEnabled = false
-        end
-    end)
-    grabButton.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-            mainFrame.Position = UDim2.new(
-                startPos.X.Scale,
-                startPos.X.Offset + delta.X,
-                startPos.Y.Scale,
-                startPos.Y.Offset + delta.Y
-            )
-        end
-    end)
-    grabButton.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-            UserInputService.MouseIconEnabled = true
-            if clickStarted then
-                local delta = input.Position - clickStartPos
-                if delta.Magnitude < 5 then
-                    grabForwardObject()
-                end
-                clickStarted = false
-            end
-        end
-    end)
-    grabButton.MouseEnter:Connect(function()
-        TweenService:Create(grabButton, TweenInfo.new(0.15), {
-            BackgroundColor3 = Color3.fromRGB(70, 190, 70),
-            Size = UDim2.new(1.02, 0, 1.05, 0),
-            Position = UDim2.new(-0.01, 0, -0.025, 0)
-        }):Play()
-    end)
-    grabButton.MouseLeave:Connect(function()
-        TweenService:Create(grabButton, TweenInfo.new(0.15), {
-            BackgroundColor3 = Color3.fromRGB(60, 180, 60),
-            Size = UDim2.new(1, 0, 1, 0),
-            Position = UDim2.new(0, 0, 0, 0)
-        }):Play()
-    end)
-    continuousGrabUI = gui
-    return gui
-end
--- Constant Grab
-local function toggleContinuousGrab(enabled)
-    if enabled then
-        continuousGrabEnabled = true
-        CreateContinuousGrabUI()
-        continuousGrabConnection = UserInputService.InputBegan:Connect(function(input, processed)
-            if processed then return end
-            if input.KeyCode == Enum.KeyCode.F then
-                grabForwardObject()
-            end
-        end)
-        Message("CS Grab", "Constant Grab enabled\nPress F to grab", 2)
-    else
-        continuousGrabEnabled = false
-        if continuousGrabConnection then
-            continuousGrabConnection:Disconnect()
-            continuousGrabConnection = nil
-        end
-        if continuousGrabUI then
-            continuousGrabUI:Destroy()
-            continuousGrabUI = nil
-        end
-        Message("CS Grab", "Constant Grab disabled", 2)
-    end
-end
-local function getCurrency()
-    local currency = 0
-    if LocalPlayer:FindFirstChild("leaderstats") then
-        local leaderstats = LocalPlayer.leaderstats
-        local currencyNames = {"Money", "Cash", "Coins", "Gold", "Currency", "Dollars", "Coins", "Cash", "Dollars", "Credits", "Points", "Tokens", "Gems"}
-        for _, name in ipairs(currencyNames) do
-            local currencyValue = leaderstats:FindFirstChild(name)
-            if currencyValue and (currencyValue:IsA("IntValue") or currencyValue:IsA("NumberValue") or currencyValue:IsA("Int64Value")) then
-                currency = currencyValue.Value
-                return currency
-            end
-        end
-        for _, child in ipairs(leaderstats:GetChildren()) do
-            if child:IsA("IntValue") or child:IsA("NumberValue") or child:IsA("Int64Value") then
-                currency = child.Value
-                return currency
-            end
-        end
-    end
-    if LocalPlayer:FindFirstChild("Currencies") then
-        local currencies = LocalPlayer.Currencies
-        for _, currencyValue in ipairs(currencies:GetChildren()) do
-            if currencyValue:IsA("IntValue") or currencyValue:IsA("NumberValue") or currencyValue:IsA("Int64Value") then
-                currency = currencyValue.Value
-                return currency
-            end
-        end
-    end
-    for _, child in ipairs(LocalPlayer:GetChildren()) do
-        if (child:IsA("IntValue") or child:IsA("NumberValue") or child:IsA("Int64Value")) and 
-           (string.lower(child.Name):find("money") or string.lower(child.Name):find("cash") or 
-            string.lower(child.Name):find("coin") or string.lower(child.Name):find("gold") or
-            string.lower(child.Name):find("currency") or string.lower(child.Name):find("dollar") or
-            string.lower(child.Name):find("credit") or string.lower(child.Name):find("point") or
-            string.lower(child.Name):find("token") or string.lower(child.Name):find("gem")) then
-            currency = child.Value
-            return currency
-        end
-    end
-    local specialLocations = {
-        LocalPlayer:FindFirstChild("Stats"),
-        LocalPlayer:FindFirstChild("Data"),
-        LocalPlayer:FindFirstChild("PlayerData"),
-        LocalPlayer:FindFirstChild("Currency")
-    }
-    for _, location in ipairs(specialLocations) do
-        if location then
-            for _, child in ipairs(location:GetChildren()) do
-                if child:IsA("IntValue") or child:IsA("NumberValue") or child:IsA("Int64Value") then
-                    currency = child.Value
-                    return currency
-                end
-            end
-        end
-    end
-    return currency
-end
-local function getDistanceByCurrency(currency)
-    if currency < 3000 then
-        return 0
-    elseif currency < 15000 then
-        return 6
-    elseif currency < 40000 then
-        return 10
-    elseif currency < 80000 then
-        return 20
-    elseif currency < 150000 then
-        return 30
-    elseif currency < 300000 then
-        return 40
-    elseif currency < 500000 then
-        return 50
-    elseif currency < 800000 then
-        return 60
-    elseif currency < 1200000 then
-        return 70
-    elseif currency < 2000000 then
-        return 80
-    elseif currency < 3000000 then
-        return 90
-    elseif currency < 4000000 then
-        return 100
-    elseif currency < 5500000 then
-        return 110
-    elseif currency < 6300000 then
-        return 120
-    elseif currency < 8000000 then
-        return 130
-    else
-        return 210
-    end
-end
--- TP Grab V19 | menggantikan TP Grab lama
-local ToggleTeleportGrabUI
-local function CreateTeleportGrabUI()
-    if teleportGrabUI then
-        teleportGrabUI:Destroy()
-        teleportGrabUI = nil
-    end
-    local FOLLOW_CLEARANCE = 1.0 -- jarak kosong adaptif antar badan
-    local GRAB_RETRY_INTERVAL = 0.12 -- uji respons cepat; satu request per interval
-    local SAFETY_TIMEOUT = 45
-    local RETURN_TO_ORIGIN = true
-    local GUI_NAME = "DENZ_TP_GRAB_AUTO_V19"
-
-    pcall(function()
-        local old = (gethui and gethui():FindFirstChild(GUI_NAME))
-            or CoreGui:FindFirstChild(GUI_NAME)
-            or LocalPlayer:WaitForChild("PlayerGui"):FindFirstChild(GUI_NAME)
-        if old then old:Destroy() end
-    end)
-
-    local gui = Instance.new("ScreenGui")
-    gui.Name = GUI_NAME
-    gui.ResetOnSpawn = false
-    gui.IgnoreGuiInset = true
-    local parented = false
-    pcall(function()
-        if type(gethui) == "function" then
-            local h = gethui()
-            if typeof(h) == "Instance" then
-                gui.Parent = h
-                parented = gui.Parent == h
-            end
-        end
-    end)
-    if not parented then
-        pcall(function()
-            gui.Parent = CoreGui
-            parented = gui.Parent == CoreGui
-        end)
-    end
-    if not parented then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
-
-    local panel = Instance.new("Frame")
-    panel.Size = UDim2.fromOffset(150, 245)
-    panel.Position = UDim2.new(0, 18, 0.3, 0)
-    panel.BackgroundColor3 = UI.Theme.Background
-    panel.BorderSizePixel = 0
-    panel.Parent = gui
-    Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = UI.Theme.Border
-    stroke.Thickness = 2
-    stroke.Parent = panel
-
-    local function makeLabel(text, y, height, size)
-        local obj = Instance.new("TextLabel")
-        obj.Size = UDim2.new(1, -16, 0, height)
-        obj.Position = UDim2.fromOffset(8, y)
-        obj.BackgroundTransparency = 1
-        obj.Text = text
-        obj.TextColor3 = UI.Theme.Text
-        obj.TextSize = size or 11
-        obj.Font = Enum.Font.Gotham
-        obj.TextXAlignment = Enum.TextXAlignment.Left
-        obj.TextWrapped = true
-        obj.Parent = panel
-        return obj
-    end
-
-    local title = makeLabel("dEnzCreator | JUMP FOLLOW V19", 8, 20, 9)
-    title.Font = Enum.Font.GothamBold
-
-    title.Active = true
-    local dragging = false
-    local dragInput = nil
-    local dragStart = nil
-    local startPosition = nil
-    local inputChangedConnection = nil
-    local inputEndedConnection = nil
-
-    title.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = input.Position
-            startPosition = panel.Position
-            dragInput = input
-
-            input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then
-                    dragging = false
-                    dragInput = nil
-                end
-            end)
-        end
-    end)
-
-    title.InputChanged:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement
-            or input.UserInputType == Enum.UserInputType.Touch then
-            dragInput = input
-        end
-    end)
-
-    inputChangedConnection = UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input == dragInput
-            or input.UserInputType == Enum.UserInputType.MouseMovement) then
-            local delta = input.Position - dragStart
-            panel.Position = UDim2.new(
-                startPosition.X.Scale,
-                startPosition.X.Offset + delta.X,
-                startPosition.Y.Scale,
-                startPosition.Y.Offset + delta.Y
-            )
-        end
-    end)
-    local status = makeLabel("OFF | Pilih target", 32, 30, 10)
-    status.TextColor3 = UI.Theme.Muted
-    local targetInfo = makeLabel("Target: -", 62, 20, 10)
-
-    local playerList = Instance.new("ScrollingFrame")
-    playerList.Size = UDim2.new(1, -16, 0, 112)
-    playerList.Position = UDim2.fromOffset(8, 86)
-    playerList.BackgroundColor3 = UI.Theme.Row
-    playerList.BorderSizePixel = 0
-    playerList.ScrollBarThickness = 3
-    playerList.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    playerList.CanvasSize = UDim2.new()
-    playerList.Parent = panel
-    Instance.new("UICorner", playerList).CornerRadius = UDim.new(0, 6)
-    local layout = Instance.new("UIListLayout")
-    layout.Padding = UDim.new(0, 3)
-    layout.Parent = playerList
-
-    local selectedTarget, running, runToken = nil, false, 0
-    local followConnection = nil
-    local targetButtons = {}
-    local NORMAL_ROW_COLOR = UI.Theme.Off
-    local ACTIVE_ROW_COLOR = UI.Theme.Auto
-
-    local function updateTargetRowColors()
-        for player, button in pairs(targetButtons) do
-            if button and button.Parent then
-                button.BackgroundColor3 =
-                    (running and player == selectedTarget)
-                    and ACTIVE_ROW_COLOR or NORMAL_ROW_COLOR
-            end
-        end
-    end
-    local cycleState = "OFF"
-    local grabSentAt = 0
-    local targetYBeforeGrab = nil
-    local successPauseUntil = 0
-    local GRAB_SUCCESS_RISE = 1.25
-    local GRAB_SUCCESS_WINDOW = 0.55
-    local SUCCESS_PAUSE = 0.20
-    local CYCLE_RETRY_DELAY = GRAB_RETRY_INTERVAL
-
-    local function setStatus(message, color)
-        status.Text = message
-        status.TextColor3 = color or UI.Theme.Muted
-    end
-
-    local function getAliveCharacter(who)
-        local character = who and who.Character
-        if not character then return nil, nil, nil end
-        local humanoid = character:FindFirstChildOfClass("Humanoid")
-        local root = character:FindFirstChild("HumanoidRootPart")
-        if not humanoid or not root or humanoid.Health <= 0 then return nil, nil, nil end
-        return character, humanoid, root
-    end
-
-    local function stopFollow()
-        if followConnection then
-            followConnection:Disconnect()
-            followConnection = nil
-        end
-    end
-
-    local originPivot = nil
-    local huntStartedAt = 0
-
-    local function stopRun(reason)
-        running = false
-        runToken += 1
-        stopFollow()
-        cycleState = "OFF"
-        if RETURN_TO_ORIGIN and originPivot then
-            local currentCharacter = LocalPlayer.Character
-            if currentCharacter then
-                pcall(function()
-                    currentCharacter:PivotTo(originPivot)
-                end)
-            end
-        end
-        originPivot = nil
-        updateTargetRowColors()
-        setStatus(reason or "OFF", Color3.fromRGB(255, 180, 90))
-    end
-
-    teleportGrabStop = stopRun
-
-    local function sendGrabRequest()
-        local replicatedStorage = game:GetService("ReplicatedStorage")
-        local localEvents = replicatedStorage:FindFirstChild("LocalEvents")
-        local grabEvent = localEvents and localEvents:FindFirstChild("Grab")
-
-        if not grabEvent or not grabEvent:IsA("BindableEvent") then
-            return false, "ReplicatedStorage.LocalEvents.Grab (BindableEvent) tidak ditemukan"
-        end
-
-        local ok, err = pcall(function()
-            grabEvent:Fire()
-        end)
-        if not ok then return false, tostring(err) end
-        return true
-    end
-
-    local function beginTarget(target)
-        selectedTarget = target
-        targetInfo.Text = "Target: @" .. target.Name
-        setStatus("Target dipilih | follow aktif", Color3.fromRGB(100, 220, 150))
-    end
-
-    local function startHunt()
-        local target = selectedTarget
-        if not target then
-            setStatus("Pilih target dahulu", Color3.fromRGB(255, 180, 90))
-            return
-        end
-
-        local _, _, myRoot = getAliveCharacter(LocalPlayer)
-        local _, _, targetRoot = getAliveCharacter(target)
-        if not myRoot or not targetRoot then
-            setStatus("Character / target belum siap", Color3.fromRGB(255, 180, 90))
-            return
-        end
-
-        running = true
-        runToken += 1
-        local token = runToken
-        originPivot = LocalPlayer.Character:GetPivot()
-        huntStartedAt = os.clock()
-        cycleState = "FOLLOW"
-        grabSentAt = 0
-        targetYBeforeGrab = nil
-        successPauseUntil = 0
-        updateTargetRowColors()
-        setStatus("ON | memburu @" .. target.Name, Color3.fromRGB(100, 220, 150))
-
-        followConnection = RunService.Heartbeat:Connect(function()
-            if not running or token ~= runToken then return end
-            if not target or target.Parent ~= Players then
-                stopRun("Target keluar | OFF")
-                return
-            end
-
-            local targetCharacter, targetHumanoid, currentTargetRoot = getAliveCharacter(target)
-            local myCharacter, myHumanoid, currentMyRoot = getAliveCharacter(LocalPlayer)
-            if not targetCharacter or not targetHumanoid or not currentTargetRoot
-                or not myCharacter or not myHumanoid or not currentMyRoot then
-                stopRun("Character hilang / mati | OFF")
-                return
-            end
-
-            local now = os.clock()
-            if SAFETY_TIMEOUT > 0 and now - huntStartedAt >= SAFETY_TIMEOUT then
-                stopRun("Safety timeout | OFF")
-                return
-            end
-
-            -- Setelah target terangkat, hentikan follow dan Grab sejenak,
-            -- lalu mulai siklus berburu target yang sama selama ON.
-            if cycleState == "SUCCESS_PAUSE" then
-                if now < successPauseUntil then
-                    return
-                end
-                cycleState = "FOLLOW"
-                grabSentAt = 0
-                targetYBeforeGrab = nil
-                setStatus("ON | berburu ulang @" .. target.Name,
-                    Color3.fromRGB(100, 220, 150))
-            end
-
-            -- Konfirmasi praktis: target naik setidaknya 1.25 stud
-            -- dalam 1.4 detik setelah request Grab. Ini indikator visual,
-            -- bukan konfirmasi server resmi.
-            if cycleState == "WAIT_RESULT" then
-                local rise = currentTargetRoot.Position.Y - targetYBeforeGrab
-                if rise >= GRAB_SUCCESS_RISE then
-                    cycleState = "SUCCESS_PAUSE"
-                    successPauseUntil = now + SUCCESS_PAUSE
-                    setStatus("GRAB terdeteksi | lanjut berburu",
-                        Color3.fromRGB(100, 220, 150))
-                    return
-                elseif now - grabSentAt >= GRAB_SUCCESS_WINDOW then
-                    cycleState = "FOLLOW"
-                    targetYBeforeGrab = nil
-                    setStatus("Belum terdeteksi | follow + retry",
-                        Color3.fromRGB(255, 180, 90))
-                end
-                -- Sengaja tidak return: karakter tetap mengikuti target
-                -- selama menunggu hasil Grab.
-            end
-
-            if cycleState == "FOLLOW" or cycleState == "WAIT_RESULT" then
-                -- Jarak adaptif: setengah kedalaman kedua HumanoidRootPart
-                -- ditambah clearance 1 stud antar badan.
-                local adaptiveDistance =
-                    (currentMyRoot.Size.Z * 0.5)
-                    + (currentTargetRoot.Size.Z * 0.5)
-                    + FOLLOW_CLEARANCE
-
-                -- Prediksi pendek agar posisi follow tidak tertinggal
-                -- ketika target sedang bergerak.
-                local targetVelocity = currentTargetRoot.AssemblyLinearVelocity
-                local predictionTime = 0.10
-                local predictedTargetPosition =
-                    currentTargetRoot.Position + targetVelocity * predictionTime
-
-                local behindPosition = predictedTargetPosition
-                    - currentTargetRoot.CFrame.LookVector * adaptiveDistance
-
-                -- Tanpa Raycast: ikuti ketinggian target secara langsung.
-                -- Ini menghindari status tertahan karena ground tidak terdeteksi.
-                local targetFootY = currentTargetRoot.Position.Y
-                    - targetHumanoid.HipHeight
-                    - (currentTargetRoot.Size.Y * 0.5)
-
-                local myStandingHeight = myHumanoid.HipHeight
-                    + (currentMyRoot.Size.Y * 0.5)
-
-                local followRootY = targetFootY + myStandingHeight
-
-                local desiredRootPosition = Vector3.new(
-                    behindPosition.X,
-                    followRootY,
-                    behindPosition.Z
-                )
-                local desiredRootCFrame = CFrame.lookAt(
-                    desiredRootPosition,
-                    desiredRootPosition + currentTargetRoot.CFrame.LookVector,
-                    Vector3.yAxis
-                )
-                local pivotRelativeToRoot = currentMyRoot.CFrame:ToObjectSpace(myCharacter:GetPivot())
-                local desiredPivot = desiredRootCFrame * pivotRelativeToRoot
-
-                local moved = pcall(function()
-                    myCharacter:PivotTo(desiredPivot)
-                end)
-                if not moved then
-                    setStatus("PivotTo gagal | Follow tertahan",
-                        Color3.fromRGB(255, 180, 90))
-                    return
-                end
-
-                -- Grab segera setelah posisi follow diperbarui, lalu retry
-                -- tiap 0.12 detik. Follow tetap berjalan selama menunggu.
-                if grabSentAt == 0 or now - grabSentAt >= GRAB_RETRY_INTERVAL then
-                    grabSentAt = now
-                    targetYBeforeGrab = currentTargetRoot.Position.Y
-                    local sent, reason = sendGrabRequest()
-                    if sent then
-                        cycleState = "WAIT_RESULT"
-                        setStatus("INSTANT GRAB | follow aktif",
-                            Color3.fromRGB(100, 220, 150))
-                    else
-                        setStatus("Remote error: " .. tostring(reason),
-                            Color3.fromRGB(255, 120, 100))
-                    end
-                end
-            end
-        end)
-    end
-
-    local function toggleTarget(target)
-        if running and selectedTarget == target then
-            stopRun("OFF | @" .. target.Name)
-            return
-        end
-
-        if running then
-            stopRun("Target diganti")
-        end
-
-        beginTarget(target)
-        startHunt()
-    end
-
-    local function refreshPlayers()
-        for _, child in ipairs(playerList:GetChildren()) do
-            if child:IsA("TextButton") then child:Destroy() end
-        end
-        table.clear(targetButtons)
-        local targets = {}
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= LocalPlayer then table.insert(targets, p) end
-        end
-        table.sort(targets, function(a, b)
-            return string.lower(a.Name) < string.lower(b.Name)
-        end)
-        for _, target in ipairs(targets) do
-            local button = Instance.new("TextButton")
-            button.Size = UDim2.new(1, -4, 0, 24)
-            button.BackgroundColor3 = NORMAL_ROW_COLOR
-            button.BorderSizePixel = 0
-            button.Text = target.DisplayName .. "  (@" .. target.Name .. ")"
-            button.TextColor3 = UI.Theme.Text
-            button.TextSize = 8
-            button.Font = Enum.Font.Gotham
-            button.Parent = playerList
-            targetButtons[target] = button
-            Instance.new("UICorner", button).CornerRadius = UDim.new(0, 5)
-            button.Activated:Connect(function() toggleTarget(target) end)
-        end
-    end
-
-    local playerAddedConnection = Players.PlayerAdded:Connect(function()
-        task.defer(refreshPlayers)
-    end)
-    local playerRemovingConnection = Players.PlayerRemoving:Connect(function(leaving)
-        if leaving == selectedTarget and running then
-            stopRun("Target keluar | posisi dikembalikan")
-        end
-        task.defer(refreshPlayers)
-    end)
-
-    teleportGrabCleanup = function()
-        dragging = false
-        UserInputService.MouseIconEnabled = true
-        if inputChangedConnection then
-            inputChangedConnection:Disconnect()
-            inputChangedConnection = nil
-        end
-        if playerAddedConnection then
-            playerAddedConnection:Disconnect()
-            playerAddedConnection = nil
-        end
-        if playerRemovingConnection then
-            playerRemovingConnection:Disconnect()
-            playerRemovingConnection = nil
-        end
-    end
-
-    refreshPlayers()
-    teleportGrabUI = gui
-    return gui
-end
-
-ToggleTeleportGrabUI = function()
-    if not teleportGrabUI then
-        CreateTeleportGrabUI()
-    else
-        if teleportGrabStop then
-            teleportGrabStop("OFF | TP Grab ditutup")
-        end
-        if teleportGrabCleanup then
-            teleportGrabCleanup()
-        end
-        teleportGrabStop = nil
-        teleportGrabCleanup = nil
-        teleportGrabUI:Destroy()
-        teleportGrabUI = nil
-    end
-end
--- Teleport Slam
-local function CreateTeleportThrowUI()
-    if teleportThrowUI then
-        teleportThrowUI:Destroy()
-        teleportThrowUI = nil
-    end
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "TeleportThrowTool"
-    gui.ResetOnSpawn = false
-    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    gui.Enabled = true
-    gui.IgnoreGuiInset = true
-    pcall(function()
-        gui.Parent = CoreGui
-    end)
-    if gui.Parent ~= CoreGui then
-        gui.Parent = PlayerGui
-    end
-    local mainFrame = Instance.new("Frame")
-    mainFrame.Name = "mainFrame"
-    mainFrame.Parent = gui
-    mainFrame.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-    mainFrame.BorderSizePixel = 0
-    mainFrame.Position = UDim2.new(0, 20, 0, 20)
-    mainFrame.Size = UDim2.new(0, 150, 0, 250)
-    mainFrame.Active = true
-    mainFrame.Draggable = false
-    mainFrame.ClipsDescendants = true
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 7)
-    corner.Parent = mainFrame
-    local shadow = Instance.new("UIStroke")
-    shadow.Color = Color3.fromRGB(0, 0, 0)
-    shadow.Transparency = 0.5
-    shadow.Thickness = 2
-    shadow.Parent = mainFrame
-    local titleBar = Instance.new("Frame")
-    titleBar.Name = "titleBar"
-    titleBar.Parent = mainFrame
-    titleBar.BackgroundColor3 = Color3.fromRGB(36, 36, 42)
-    titleBar.BorderSizePixel = 0
-    titleBar.Size = UDim2.new(1, 0, 0, 32)
-    titleBar.Position = UDim2.new(0, 0, 0, 0)
-    titleBar.Active = true
-    titleBar.Draggable = false
-    local titleLabel = Instance.new("TextLabel")
-    titleLabel.Name = "titleLabel"
-    titleLabel.Parent = titleBar
-    titleLabel.BackgroundTransparency = 1
-    titleLabel.Size = UDim2.new(1, -30, 1, 0)
-    titleLabel.Position = UDim2.new(0, 8, 0, 0)
-    titleLabel.Font = Enum.Font.GothamBold
-    titleLabel.Text = "TP Slam"
-    titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-    titleLabel.TextSize = 13
-    titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-    titleBar.Active = true
-    titleBar.Draggable = false
-    local closeButton = Instance.new("TextButton")
-    closeButton.Name = "closeButton"
-    closeButton.Parent = titleBar
-    closeButton.BackgroundTransparency = 1
-    closeButton.Position = UDim2.new(1, -30, 0, 0)
-    closeButton.Size = UDim2.new(0, 30, 1, 0)
-    closeButton.Font = Enum.Font.GothamBold
-    closeButton.Text = "ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â"
-    closeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-    closeButton.TextSize = 16
-    closeButton.MouseButton1Click:Connect(function()
-        gui.Enabled = not gui.Enabled
-    end)
-    local playersScroll = Instance.new("ScrollingFrame")
-    playersScroll.Name = "playersScroll"
-    playersScroll.Parent = mainFrame
-    playersScroll.Active = true
-    playersScroll.BackgroundTransparency = 1
-    playersScroll.BorderSizePixel = 0
-    playersScroll.Position = UDim2.new(0, 6, 0, 37)
-    playersScroll.Size = UDim2.new(1, -12, 1, -43)
-    playersScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-    playersScroll.ScrollBarThickness = 3
-    playersScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    local UIListLayout = Instance.new("UIListLayout")
-    UIListLayout.Parent = playersScroll
-    UIListLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    UIListLayout.Padding = UDim.new(0, 4)
-    local function addbtn(parent, plr)
-        local playerbutton = Instance.new("TextButton")
-        playerbutton.Name = plr.Name
-        playerbutton.Parent = parent
-        playerbutton.BackgroundColor3 = Color3.fromRGB(44, 44, 50)
-        playerbutton.BorderSizePixel = 0
-        playerbutton.Size = UDim2.new(1, 0, 0, 29)
-        playerbutton.Font = Enum.Font.GothamMedium
-        playerbutton.Text = plr.Name
-        if plr.Name ~= plr.DisplayName then
-            playerbutton.Text = playerbutton.Text .. " (" .. plr.DisplayName .. ")"
-        end
-        playerbutton.TextColor3 = Color3.fromRGB(255, 255, 255)
-        playerbutton.TextSize = 11
-        playerbutton.TextXAlignment = Enum.TextXAlignment.Left
-        playerbutton.TextYAlignment = Enum.TextYAlignment.Center
-        local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0, 5)
-        corner.Parent = playerbutton
-        playerbutton.MouseButton1Click:Connect(function()
-            local localPlayer = LocalPlayer
-            if not localPlayer or not localPlayer.Character then return end
-            local localHumanoidRootPart = localPlayer.Character:FindFirstChild("HumanoidRootPart")
-            if not localHumanoidRootPart then return end
-            grabForwardObject()
-            task.wait(0.4)
-            if plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
-                local playerRootPart = plr.Character.HumanoidRootPart
-                local currency = getCurrency()
-                local distance = getDistanceByCurrency(currency)
-                local behindPosition = playerRootPart.Position - playerRootPart.CFrame.LookVector * distance
-                behindPosition = Vector3.new(behindPosition.X, localHumanoidRootPart.Position.Y, behindPosition.Z)
-                local direction = (playerRootPart.Position - behindPosition).Unit
-                localHumanoidRootPart.CFrame = CFrame.new(behindPosition, behindPosition + Vector3.new(direction.X, 0, direction.Z))
-            end
-        end)
-        playerbutton.MouseEnter:Connect(function()
-            TweenService:Create(playerbutton, TweenInfo.new(0.1), {
-                BackgroundColor3 = Color3.fromRGB(54, 54, 60)
-            }):Play()
-        end)
-        playerbutton.MouseLeave:Connect(function()
-            TweenService:Create(playerbutton, TweenInfo.new(0.1), {
-                BackgroundColor3 = Color3.fromRGB(44, 44, 50)
-            }):Play()
-        end)
-    end
-    for i, v in pairs(Players:GetPlayers()) do
-        addbtn(playersScroll, v)
-    end
-    local con = nil
-    con = Players.PlayerAdded:Connect(function(plr)
-        if gui then
-            addbtn(playersScroll, plr)
-        else
-            con:Disconnect()
-        end
-    end)
-    local con = nil
-    con = Players.PlayerRemoving:Connect(function(plr)
-        if gui then
-            local playerbutton = playersScroll:FindFirstChild(plr.Name)
-            if playerbutton then
-                playerbutton:Destroy()
-            end
-        else
-            con:Disconnect()
-        end
-    end)
-    local dragging = false
-    local dragStart = Vector2.new()
-    local startPos = UDim2.new()
-    titleBar.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = input.Position
-            startPos = mainFrame.Position
-            UserInputService.MouseIconEnabled = false
-        end
-    end)
-    UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-            mainFrame.Position = UDim2.new(
-                startPos.X.Scale,
-                startPos.X.Offset + delta.X,
-                startPos.Y.Scale,
-                startPos.Y.Offset + delta.Y
-            )
-        end
-    end)
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-            UserInputService.MouseIconEnabled = true
-        end
-    end)
-    titleBar.Position = UDim2.new(0, 0, 0, 0)
-    titleBar.Size = UDim2.new(1, 0, 0, 32)
-    teleportThrowUI = gui
-    return gui
-end
-local function ToggleTeleportThrowUI()
-    if not teleportThrowUI then
-        CreateTeleportThrowUI()
-    else
-        teleportThrowUI:Destroy()
-        teleportThrowUI = nil
-    end
-end
-local function ragdollCharacter()
-    local char = LocalPlayer.Character
-    if not char then return end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if hum then
-        hum:ChangeState(Enum.HumanoidStateType.Physics)
-        hum.AutoRotate = false
-    end
-    for _,v in pairs(char:GetDescendants()) do
-        if v:IsA("Motor6D") then
-            local a0 = Instance.new("Attachment")
-            local a1 = Instance.new("Attachment")
-            a0.CFrame = v.C0
-            a1.CFrame = v.C1
-            a0.Parent = v.Part0
-            a1.Parent = v.Part1
-            local socket = Instance.new("BallSocketConstraint")
-            socket.Attachment0 = a0
-            socket.Attachment1 = a1
-            socket.LimitsEnabled = true
-            socket.TwistLimitsEnabled = true
-            socket.UpperAngle = 45
-            socket.TwistLowerAngle = -45
-            socket.TwistUpperAngle = 45
-            socket.Parent = v.Part0
-            table.insert(createdAttachments,a0)
-            table.insert(createdAttachments,a1)
-            table.insert(createdConstraints,socket)
-            table.insert(disabledMotors,v)
-            v.Enabled = false
-        end
-    end
-end
-local function unragdollCharacter()
-    local char = LocalPlayer.Character
-    if not char then return end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if hum then
-        hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-        hum.AutoRotate = true
-    end
-    for _,v in pairs(createdConstraints) do
-        if v then
-            v:Destroy()
-        end
-    end
-    for _,v in pairs(createdAttachments) do
-        if v then
-            v:Destroy()
-        end
-    end
-    for _,v in pairs(disabledMotors) do
-        if v then
-            v.Enabled = true
-        end
-    end
-    createdAttachments = {}
-    createdConstraints = {}
-    disabledMotors = {}
-end
-local function ToggleRagdoll()
-    ragdolled = not ragdolled
-    if ragdolled then
-        ragdollCharacter()
-        Message("Ragdoll", "Ragdoll enabled", 2)
-    else
-        unragdollCharacter()
-        Message("Ragdoll", "Ragdoll disabled", 2)
-    end
-end
-local mainUI
-
--- dEnzCreator PLAYER ESP | V2.2 card integrated into MountEiger Character section
--- Card: 160x65 | Avatar 47x47 | Name 12 | Username 11 | Stats 9
--- No standalone control panel; the existing MountEiger ESP toggle controls this module.
-local playerESPEnabled = false
-local espObjects = {}
-
-local function readUpgradeLevel(player, upgradeName)
-    local upgrades = player:FindFirstChild("Upgrades")
-    if not upgrades then return nil end
-    local upgrade = upgrades:FindFirstChild(upgradeName)
-    if not upgrade then return nil end
-    local ok, value = pcall(function() return upgrade.Value end)
-    if ok and typeof(value) == "number" then return value end
-    return nil
-end
-
-local function formatESPNumber(value)
-    if value == nil then return "N/A" end
-    if math.abs(value - math.floor(value)) < 0.000001 then
-        local raw = tostring(math.floor(value))
-        local formatted = raw:reverse():gsub("(%d%d%d)", "%1,"):reverse()
-        return formatted:gsub("^,", "")
-    end
-    return string.format("%.1f", value):gsub("%.0$", "")
-end
-
--- Same effective-value formulas used by the standalone V2.2 module.
-local function getEffectiveESPValue(upgradeName, level)
-    if level == nil then return nil end
-    if upgradeName == "MaxSize" then
-        return math.floor(((level + 0.5) ^ 2 - 0.25) / 2 * 100)
-    elseif upgradeName == "Multiplier" then
-        return math.floor(level)
-    elseif upgradeName == "Speed" then
-        return math.floor(level * 2 + 10)
-    elseif upgradeName == "EatSpeed" then
-        return math.floor((1 + (level - 1) * 0.2) * 10) / 10
-    end
-    return nil
-end
-
-local function espStatText(player, upgradeName)
-    local level = readUpgradeLevel(player, upgradeName)
-    if level == nil then return upgradeName .. ": N/A" end
-    local effective = getEffectiveESPValue(upgradeName, level)
-    if effective == nil then return upgradeName .. ": " .. formatESPNumber(level) end
-    return upgradeName .. ": " .. formatESPNumber(effective)
-        .. "  (Lv. " .. formatESPNumber(level) .. ")"
-end
-
-local function removePlayerStatsESP(targetPlayer)
-    local entry = espObjects[targetPlayer]
-    if entry then
-        if entry.billboard then pcall(function() entry.billboard:Destroy() end) end
-        espObjects[targetPlayer] = nil
-    end
-end
-
-local function createPlayerStatsESP(targetPlayer)
-    if targetPlayer == LocalPlayer then return end
-    local character = targetPlayer.Character
-    if not character then return end
-    local adornee = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
-    if not adornee then return end
-
-    removePlayerStatsESP(targetPlayer)
-
-    local billboard = Instance.new("BillboardGui")
-    billboard.Name = "dEnzCreator_PlayerESP_V22"
-    billboard.Adornee = adornee
-    billboard.AlwaysOnTop = true
-    billboard.LightInfluence = 0
-    billboard.Size = UDim2.fromOffset(160, 65)
-    billboard.StudsOffset = Vector3.new(0, 3.3, 0)
-    billboard.MaxDistance = 10000
-    billboard.Enabled = playerESPEnabled
-    billboard.Parent = character
-
-    local background = Instance.new("Frame")
-    background.Name = "Card"
-    background.Size = UDim2.fromScale(1, 1)
-    background.BackgroundColor3 = Color3.fromRGB(7, 10, 27)
-    background.BackgroundTransparency = 0.32
-    background.BorderSizePixel = 0
-    background.Parent = billboard
-    Instance.new("UICorner", background).CornerRadius = UDim.new(0, 9)
-
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(83, 99, 226)
-    stroke.Thickness = 1
-    stroke.Transparency = 0.12
-    stroke.Parent = background
-
-    local avatar = Instance.new("ImageLabel")
-    avatar.Name = "Avatar"
-    avatar.Size = UDim2.fromOffset(47, 47)
-    avatar.Position = UDim2.fromOffset(3, 9)
-    avatar.BackgroundColor3 = Color3.fromRGB(17, 22, 48)
-    avatar.BackgroundTransparency = 0
-    avatar.BorderSizePixel = 0
-    avatar.ScaleType = Enum.ScaleType.Crop
-    avatar.Parent = background
-    Instance.new("UICorner", avatar).CornerRadius = UDim.new(1, 0)
-    local avatarStroke = Instance.new("UIStroke")
-    avatarStroke.Color = Color3.fromRGB(83, 99, 226)
-    avatarStroke.Thickness = 1
-    avatarStroke.Parent = avatar
-
-    task.spawn(function()
-        local ok, imageUrl = pcall(function()
-            return Players:GetUserThumbnailAsync(targetPlayer.UserId,
-                Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
-        end)
-        if ok and avatar.Parent then avatar.Image = imageUrl end
-    end)
-
-    local nameLabel = Instance.new("TextLabel")
-    nameLabel.Name = "PlayerName"
-    nameLabel.Size = UDim2.new(1, -56, 0, 14)
-    nameLabel.Position = UDim2.fromOffset(51, 2)
-    nameLabel.BackgroundTransparency = 1
-    nameLabel.TextColor3 = Color3.fromRGB(245, 247, 255)
-    nameLabel.Font = Enum.Font.GothamBold
-    nameLabel.TextSize = 12
-    nameLabel.TextXAlignment = Enum.TextXAlignment.Left
-    nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
-    nameLabel.Parent = background
-
-    local usernameLabel = Instance.new("TextLabel")
-    usernameLabel.Name = "Username"
-    usernameLabel.Size = UDim2.new(1, -56, 0, 13)
-    usernameLabel.Position = UDim2.fromOffset(51, 15)
-    usernameLabel.BackgroundTransparency = 1
-    usernameLabel.TextColor3 = Color3.fromRGB(190, 197, 220)
-    usernameLabel.Font = Enum.Font.Gotham
-    usernameLabel.TextSize = 11
-    usernameLabel.TextXAlignment = Enum.TextXAlignment.Left
-    usernameLabel.TextTruncate = Enum.TextTruncate.AtEnd
-    usernameLabel.Parent = background
-
-    local stats = Instance.new("TextLabel")
-    stats.Name = "Stats"
-    stats.Size = UDim2.new(1, -53, 0, 37)
-    stats.Position = UDim2.fromOffset(51, 27)
-    stats.BackgroundTransparency = 1
-    stats.TextColor3 = Color3.fromRGB(245, 247, 255)
-    stats.TextStrokeTransparency = 0.85
-    stats.Font = Enum.Font.Gotham
-    stats.TextSize = 9
-    stats.TextXAlignment = Enum.TextXAlignment.Left
-    stats.TextYAlignment = Enum.TextYAlignment.Top
-    stats.TextWrapped = false
-    stats.Parent = background
-
-    espObjects[targetPlayer] = {
-        billboard = billboard,
-        nameLabel = nameLabel,
-        usernameLabel = usernameLabel,
-        statsLabel = stats,
-        character = character
-    }
-end
-
-local function updatePlayerStatsESP(targetPlayer)
-    if targetPlayer == LocalPlayer then return end
-    local character = targetPlayer.Character
-    if not character then
-        removePlayerStatsESP(targetPlayer)
-        return
-    end
-    local entry = espObjects[targetPlayer]
-    if not entry or entry.character ~= character or not entry.billboard or not entry.billboard.Parent then
-        createPlayerStatsESP(targetPlayer)
-        entry = espObjects[targetPlayer]
-    end
-    if not entry then return end
-
-    entry.nameLabel.Text = targetPlayer.DisplayName
-    entry.usernameLabel.Text = "@" .. targetPlayer.Name
-    entry.statsLabel.Text = table.concat({
-        espStatText(targetPlayer, "MaxSize"),
-        espStatText(targetPlayer, "Multiplier"),
-        espStatText(targetPlayer, "Speed"),
-        espStatText(targetPlayer, "EatSpeed")
-    }, "\n")
-    entry.billboard.Enabled = playerESPEnabled
-end
-
--- Safety Guard V2: ESP update loop runs only while the existing toggle is ON.
--- A generation token prevents duplicate/stale loops after rapid toggle changes.
-local ESP_UPDATE_INTERVAL = 1.5
-local espLoopGeneration = 0
-
-local function startPlayerESPUpdateLoop()
-    espLoopGeneration = espLoopGeneration + 1
-    local thisGeneration = espLoopGeneration
-
-    task.spawn(function()
-        while playerESPEnabled and thisGeneration == espLoopGeneration do
-            for _, targetPlayer in ipairs(Players:GetPlayers()) do
-                if not playerESPEnabled or thisGeneration ~= espLoopGeneration then
-                    break
-                end
-                updatePlayerStatsESP(targetPlayer)
-            end
-            if playerESPEnabled and thisGeneration == espLoopGeneration then
-                task.wait(ESP_UPDATE_INTERVAL)
-            end
-        end
-    end)
-end
-
-local function setPlayerESPEnabled(enabled)
-    local nextEnabled = enabled == true
-    if playerESPEnabled == nextEnabled then return end
-
-    playerESPEnabled = nextEnabled
-    if playerESPEnabled then
-        for _, targetPlayer in ipairs(Players:GetPlayers()) do
-            updatePlayerStatsESP(targetPlayer)
-        end
-        startPlayerESPUpdateLoop()
-    else
-        -- Invalidates the active loop immediately; it exits at its next check.
-        espLoopGeneration = espLoopGeneration + 1
-        for _, entry in pairs(espObjects) do
-            if entry.billboard then entry.billboard.Enabled = false end
-        end
-    end
-end
-
-Players.PlayerAdded:Connect(function(targetPlayer)
-    targetPlayer.CharacterAdded:Connect(function()
-        task.wait(0.5)
-        if playerESPEnabled then updatePlayerStatsESP(targetPlayer) end
-    end)
-    if playerESPEnabled then updatePlayerStatsESP(targetPlayer) end
-end)
-Players.PlayerRemoving:Connect(removePlayerStatsESP)
-for _, targetPlayer in ipairs(Players:GetPlayers()) do
-    if targetPlayer ~= LocalPlayer then
-        targetPlayer.CharacterAdded:Connect(function()
-            task.wait(0.5)
-            if playerESPEnabled then updatePlayerStatsESP(targetPlayer) end
-        end)
-    end
-end
-
--- The ESP loop is started/stopped by setPlayerESPEnabled; no idle polling loop.
-
-
-mainUI = UI:NewWindow("dEnzCreator")
-local autoSection = mainUI:NewSection("Auto")
-local candyEarnedTotal = 0
-
--- Candy Loot tracker adapted from the working CANGCUD collector.
--- Counts a Candy only after it was touched and subsequently leaves Workspace.
-local candyLootTargets = {}
-local candyLootLastTouch = setmetatable({}, {__mode = "k"})
-local pendingCandyPickup = setmetatable({}, {__mode = "k"})
-local candyLootScanDelay = 0.35
-local candyLootTouchCooldown = 0.8
-local lastCandyLootScanAt = 0
-local candyLootTouchWarned = false
-local candyLootAddedConnection
-local candyLootRemovingConnection
-
-local function isCandyLoot(obj)
-    return obj and obj:IsA("BasePart") and obj.Name == "Candy"
-end
-
-local function registerCandyLoot(obj)
-    if isCandyLoot(obj) then
-        candyLootTargets[obj] = true
-    end
-end
-
-local function unregisterCandyLoot(obj)
-    if not candyLootTargets[obj] then return end
-    candyLootTargets[obj] = nil
-    candyLootLastTouch[obj] = nil
-
-    if obj.Name == "Candy" and pendingCandyPickup[obj] then
-        pendingCandyPickup[obj] = nil
-        candyEarnedTotal = candyEarnedTotal + 1
-    end
-end
-
-for _, obj in ipairs(Workspace:GetDescendants()) do
-    registerCandyLoot(obj)
-end
-candyLootAddedConnection = Workspace.DescendantAdded:Connect(registerCandyLoot)
-candyLootRemovingConnection = Workspace.DescendantRemoving:Connect(unregisterCandyLoot)
-
-local function canCollectCandy(item)
-    if not isCandyLoot(item) or not item.Parent then return false end
-
-    local owner = item:FindFirstChild("Owner")
-    local timeLeft = item:FindFirstChild("TimeLeft")
-    if owner and owner.Value ~= "" and owner.Value ~= LocalPlayer.Name then
-        local remaining = timeLeft and tonumber(timeLeft.Value)
-        if remaining and remaining > 0 then return false end
-    end
-    return true
-end
-autoSection:CreateToggle("Auto Farm", function(enabled)
-    autofarm = enabled
-    config.autofarm = enabled
-    autoSaveConfig()
-
-    if not enabled then
-        -- The worker owns its cleanup; OFF is observed by the loop and all
-        -- character callbacks are invalidated before restoration.
-        return
-    end
-
-    coroutine.wrap(function()
-        local text
-        local bedrock
-        local autoConn
-        local autoDiedConn
-        local charAddConn
-        local charRemovingConn
-        local hudInputBeganConnection
-        local hudInputChangedConnection
-        local hudInputEndedConnection
-        local activeAutoCharacter
-        local autoCharGeneration = 0
-        local originalCharacterStates = {}
-        local cleaned = false
-
-        local startTime = tick()
-        local eatTime = 0
-        local lastEatTime = tick()
-        local timer = 0
-        local grabTimer = 0
-        local sellDebounce = false
-        local sellCount = 0
-        local numChunks = 0
-
-        local map = workspace:FindFirstChild("Map")
-        local chunks = workspace:FindFirstChild("Chunks")
-        local originalMapParent = map and map.Parent
-        local originalChunksParent = chunks and chunks.Parent
-
-        local function safeDisconnect(connection)
-            if connection then
-                pcall(function()
-                    if connection.Connected then connection:Disconnect() end
-                end)
-            end
-        end
-
-        local function disconnectCharacterConnections()
-            safeDisconnect(autoConn)
-            safeDisconnect(autoDiedConn)
-            autoConn = nil
-            autoDiedConn = nil
-        end
-
-        local function restoreCharacterComponents(char)
-            local saved = char and originalCharacterStates[char]
-            if not saved then return end
-
-            if saved.localChunkManager and saved.localChunkManager.Parent then
-                pcall(function()
-                    saved.localChunkManager.Enabled = saved.localChunkManagerEnabled
-                end)
-            end
-            if saved.animate and saved.animate.Parent then
-                pcall(function()
-                    saved.animate.Enabled = saved.animateEnabled
-                end)
-            end
-            originalCharacterStates[char] = nil
-        end
-
-        local function restoreWorldObjects()
-            if map and map.Parent ~= originalMapParent then
-                pcall(function() map.Parent = originalMapParent end)
-            end
-            if chunks and chunks.Parent ~= originalChunksParent then
-                pcall(function() chunks.Parent = originalChunksParent end)
-            end
-        end
-
-        local function cleanup()
-            if cleaned then return end
-            cleaned = true
-            autofarm = false
-            autoCharGeneration += 1
-
-            safeDisconnect(charAddConn)
-            safeDisconnect(charRemovingConn)
-            charAddConn = nil
-            charRemovingConn = nil
-            disconnectCharacterConnections()
-
-            restoreCharacterComponents(activeAutoCharacter)
-
-            local currentCharacter = activeAutoCharacter
-            local currentHumanoid = currentCharacter and currentCharacter:FindFirstChildOfClass("Humanoid")
-            if currentHumanoid and currentHumanoid.Parent and currentHumanoid.Health > 0 then
-                pcall(function()
-                    currentHumanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-                end)
-            end
-
-            restoreWorldObjects()
-
-            if bedrock then
-                pcall(function() bedrock:Destroy() end)
-                bedrock = nil
-            end
-
-            safeDisconnect(hudInputBeganConnection)
-            safeDisconnect(hudInputChangedConnection)
-            safeDisconnect(hudInputEndedConnection)
-            hudInputBeganConnection = nil
-            hudInputChangedConnection = nil
-            hudInputEndedConnection = nil
-
-            if text then
-                pcall(function() text:Remove() end)
-                text = nil
-            end
-            activeAutoCharacter = nil
-        end
-
-        local function waitForCharacterChild(parent, childName, generation, ownerCharacter, timeout)
-            local deadline = tick() + (timeout or 8)
-            repeat
-                if not autofarm or cleaned or generation ~= autoCharGeneration
-                    or LocalPlayer.Character ~= ownerCharacter
-                    or not ownerCharacter.Parent then
-                    return nil
-                end
-                local child = parent:FindFirstChild(childName)
-                if child then return child end
-                task.wait(0.1)
-            until tick() >= deadline
-            return nil
-        end
-
-        local function pauseServer()
-            pcall(function()
-                Events.SetServerSettings:FireServer({
-                    MapTime = -1,
-                    Paused = true
-                })
-            end)
-        end
-
-        local function onCharAdd(char)
-            autoCharGeneration += 1
-            local thisGeneration = autoCharGeneration
-
-            disconnectCharacterConnections()
-            restoreCharacterComponents(activeAutoCharacter)
-            activeAutoCharacter = char
-            numChunks = 0
-            timer = 0
-            grabTimer = 0
-            sellDebounce = false
-
-            if not char or not autofarm or cleaned then return end
-
-            local hum = waitForCharacterChild(char, "Humanoid", thisGeneration, char, 8)
-            local root = waitForCharacterChild(char, "HumanoidRootPart", thisGeneration, char, 8)
-            local size = waitForCharacterChild(char, "Size", thisGeneration, char, 8)
-            local events = waitForCharacterChild(char, "Events", thisGeneration, char, 8)
-
-            if not hum or not root or not size or not events then
-                warn("[MountEiger Safety Guard V4] AutoFarm: character setup timed out; waiting for next character")
-                return
-            end
-
-            local eat = waitForCharacterChild(events, "Eat", thisGeneration, char, 8)
-            local grab = waitForCharacterChild(events, "Grab", thisGeneration, char, 8)
-            local sell = waitForCharacterChild(events, "Sell", thisGeneration, char, 8)
-            local chunk = waitForCharacterChild(char, "CurrentChunk", thisGeneration, char, 8)
-            local sendTrack = waitForCharacterChild(char, "SendTrack", thisGeneration, char, 8)
-            local radius = waitForCharacterChild(char, "Radius", thisGeneration, char, 8)
-
-            if not eat or not grab or not sell or not chunk or not sendTrack or not radius
-                or hum.Health <= 0 or LocalPlayer.Character ~= char
-                or not autofarm or cleaned or thisGeneration ~= autoCharGeneration then
-                warn("[MountEiger Safety Guard V4] AutoFarm: incomplete or inactive character; Heartbeat not started")
-                return
-            end
-
-            local localChunkManager = char:FindFirstChild("LocalChunkManager")
-            local animate = char:FindFirstChild("Animate")
-            originalCharacterStates[char] = {
-                localChunkManager = localChunkManager,
-                localChunkManagerEnabled = localChunkManager and localChunkManager.Enabled,
-                animate = animate,
-                animateEnabled = animate and animate.Enabled
-            }
-
-            autoConn = game["Run Service"].Heartbeat:Connect(function(dt)
-                if not autofarm or cleaned or thisGeneration ~= autoCharGeneration
-                    or LocalPlayer.Character ~= char or not char.Parent
-                    or not hum.Parent or not root.Parent or hum.Health <= 0 then
-                    safeDisconnect(autoConn)
-                    autoConn = nil
-                    restoreCharacterComponents(char)
-                    return
-                end
-
-                local ok, err = pcall(function()
-                    local ran = tick() - startTime
-                    local hours = math.floor(ran / 3600)
-                    local minutes = math.floor(ran / 60)
-                    local seconds = math.floor(ran)
-                    local eatMinutes = math.floor(eatTime / 60)
-                    local eatSeconds = math.floor(eatTime)
-                    local y = bedrock.Position.Y + bedrock.Size.Y / 2 + hum.HipHeight + root.Size.Y / 2
-                    local sizeAdd = LocalPlayer.Upgrades.Multiplier.Value / 100
-                    local addAmount = LocalPlayer.Upgrades.MaxSize.Value / sizeAdd
-                    local sellTime = addAmount / 2
-                    local sellMinutes = math.floor(sellTime / 60)
-                    local sellSeconds = math.floor(sellTime)
-                    local secondEarn = math.floor(((LocalPlayer.Upgrades.MaxSize.Value + 0.5) ^ 2 - 0.25) / 2 * 100 / sellTime)
-                    local minuteEarn = secondEarn * 60
-                    local hourEarn = minuteEarn * 60
-                    local dayEarn = hourEarn * 24
-
-                    text.Text = ""
-                        .. "\nRun Time: " .. string.format("%ih%im%is", hours, minutes % 60, seconds % 60)
-                        .. "\nActual Time: " .. string.format("%im%is", eatMinutes % 60, eatSeconds % 60)
-                        .. "\nEstimated Time: " .. string.format("%im%is", sellMinutes % 60, sellSeconds % 60)
-                        .. "\nDaily Income: " .. dayEarn
-                        .. "\nBlock Count: " .. numChunks
-                        .. "\nCandy Count: " .. candyEarnedTotal
-
-                    hum:ChangeState(Enum.HumanoidStateType.Physics)
-                    grab:FireServer()
-                    root.Anchored = false
-                    eat:FireServer()
-                    sendTrack:FireServer()
-
-                    if chunk.Value then
-                        if timer > 0 then numChunks += 1 end
-                        timer = 0
-                        grabTimer += dt
-                    else
-                        timer += dt
-                        grabTimer = 0
-                    end
-
-                    -- Preserve original timer behavior; this is not an eat-speed control.
-                    if timer > 60 then
-                        hum.Health = 0
-                        timer = 0
-                        numChunks = 0
-                    end
-                    if grabTimer > 15 then
-                        size.Value = LocalPlayer.Upgrades.MaxSize.Value
-                    end
-
-                    if (size.Value >= LocalPlayer.Upgrades.MaxSize.Value) or timer > 8 then
-                        if timer < 8 then
-                            sell:FireServer()
-                            if not sellDebounce then
-                                pauseServer()
-                            end
-                            sellDebounce = true
-                        else
-                            pauseServer()
-                        end
-                        numChunks = 0
-                    elseif size.Value == 0 then
-                        if sellDebounce then
-                            local currentEatTime = tick()
-                            eatTime = currentEatTime - lastEatTime
-                            lastEatTime = currentEatTime
-                            sellCount += 1
-                        end
-                        sellDebounce = false
-                    end
-
-                    if farmMoving then
-                        local bound = 300
-                        local startPos = CFrame.new(-bound / 2, y, -bound / 2)
-                        local r = radius.Value * 1.1
-                        local dist = r * numChunks
-                        local x = dist % bound
-                        local z = math.floor(dist / bound) * r
-                        local offset = CFrame.new(x, 0, z + r * 2)
-                        if z > bound then
-                            pauseServer()
-                            numChunks = 0
-                        end
-                        root.CFrame = startPos * offset
-                    else
-                        root.CFrame = CFrame.new(0, y, 0)
-                    end
-                end)
-
-                if not ok then
-                    warn("[MountEiger Safety Guard V4] AutoFarm Heartbeat stopped after error: " .. tostring(err))
-                    safeDisconnect(autoConn)
-                    autoConn = nil
-                    restoreCharacterComponents(char)
-                    pauseServer()
-                end
-            end)
-
-            autoDiedConn = hum.Died:Connect(function()
-                disconnectCharacterConnections()
-                restoreCharacterComponents(char)
-                pauseServer()
-            end)
-
-            if localChunkManager then
-                pcall(function() localChunkManager.Enabled = false end)
-            end
-            if animate then
-                pcall(function() animate.Enabled = false end)
-            end
-        end
-
-        local ok, err = xpcall(function()
-            text = Drawing.new("Text")
-            text.Outline = true
-            text.OutlineColor = Color3.new(0, 0, 0)
-            text.Color = Color3.new(1, 1, 1)
-            text.Center = false
-            text.Position = Vector2.new(64, 64)
-            text.Text = ""
-            text.Size = 14
-            text.Visible = true
-
-            local hudDragging, hudDragInput = false, nil
-            local hudDragStart, hudStartPosition
-
-            hudInputBeganConnection = UserInputService.InputBegan:Connect(function(input)
-                local kind = input.UserInputType
-                if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then return end
-                local pos, bounds = input.Position, text.TextBounds
-                local left, top = text.Position.X, text.Position.Y
-                if pos.X >= left and pos.X <= left + math.max(bounds.X, 100)
-                    and pos.Y >= top and pos.Y <= top + math.max(bounds.Y, 24) then
-                    hudDragging, hudDragInput = true, input
-                    hudDragStart, hudStartPosition = Vector2.new(pos.X, pos.Y), text.Position
-                end
-            end)
-
-            hudInputChangedConnection = UserInputService.InputChanged:Connect(function(input)
-                if not hudDragging then return end
-                local kind = input.UserInputType
-                if kind == Enum.UserInputType.MouseMovement or kind == Enum.UserInputType.Touch then
-                    local delta = Vector2.new(input.Position.X, input.Position.Y) - hudDragStart
-                    text.Position = hudStartPosition + delta
-                end
-            end)
-
-            hudInputEndedConnection = UserInputService.InputEnded:Connect(function(input)
-                if input == hudDragInput or input.UserInputType == Enum.UserInputType.MouseButton1 then
-                    hudDragging, hudDragInput = false, nil
-                end
-            end)
-
-            bedrock = Instance.new("Part")
-            bedrock.Anchored = true
-            bedrock.Size = Vector3.new(2048, 10, 2048)
-            bedrock.Position = Vector3.new(0, -5, 0)
-            bedrock.BrickColor = BrickColor.Black()
-            bedrock.Parent = workspace
-
-            if map and chunks then
-                map.Parent, chunks.Parent = nil, nil
-            end
-
-            if LocalPlayer.Character then
-                task.spawn(onCharAdd, LocalPlayer.Character)
-            else
-                task.spawn(function()
-                    local newCharacter = LocalPlayer.CharacterAdded:Wait()
-                    if autofarm and not cleaned then onCharAdd(newCharacter) end
-                end)
-            end
-
-            charAddConn = LocalPlayer.CharacterAdded:Connect(onCharAdd)
-            charRemovingConn = LocalPlayer.CharacterRemoving:Connect(function(oldCharacter)
-                if oldCharacter == activeAutoCharacter then
-                    autoCharGeneration += 1
-                    disconnectCharacterConnections()
-                    restoreCharacterComponents(oldCharacter)
-                    activeAutoCharacter = nil
-                end
-            end)
-
-            while autofarm and not cleaned do
-                task.wait()
-                local loading = workspace:FindFirstChild("Loading")
-                if loading then
-                    pcall(function() loading:Destroy() end)
-                end
-
-                if map and chunks then
-                    if showMap then
-                        map.Parent, chunks.Parent = originalMapParent, originalChunksParent
-                    else
-                        map.Parent, chunks.Parent = nil, nil
-                    end
-                end
-            end
-        end, debug.traceback)
-
-        cleanup()
-
-        if not ok then
-            warn("[MountEiger Safety Guard V4] AutoFarm cleanup completed after worker error: " .. tostring(err))
-        end
-    end)()
-end)
--- CANGCUD-style Auto Collect: original Coin/Token target changed ONLY to "Cube".
--- Candy collector remains separate so its counter behavior is preserved.
-local cubeLootTargets = {}
-local cubeLootLastTouch = setmetatable({}, {__mode = "k"})
-local cubeLootScanDelay = 0.35
-local cubeLootTouchCooldown = 0.8
-local lastCubeLootScanAt = 0
-local cubeLootTouchWarned = false
-local cubeLootCollectingEnabled = false
-local cubeLootAddedConnection
-local cubeLootRemovingConnection
-local cubeLootHeartbeatConnection
-
-local function isCubeLoot(obj)
-    return obj and obj:IsA("BasePart") and obj.Name == "Cube"
-end
-
-local function registerCubeLoot(obj)
-    if isCubeLoot(obj) then cubeLootTargets[obj] = true end
-end
-
-local function unregisterCubeLoot(obj)
-    if not cubeLootTargets[obj] then return end
-    cubeLootTargets[obj] = nil
-    cubeLootLastTouch[obj] = nil
-end
-
-for _, obj in ipairs(Workspace:GetDescendants()) do registerCubeLoot(obj) end
-cubeLootAddedConnection = Workspace.DescendantAdded:Connect(registerCubeLoot)
-cubeLootRemovingConnection = Workspace.DescendantRemoving:Connect(unregisterCubeLoot)
-
-local function canCollectCube(item)
-    if not isCubeLoot(item) or not item.Parent then return false end
-    local owner = item:FindFirstChild("Owner")
-    local timeLeft = item:FindFirstChild("TimeLeft")
-    if owner and owner.Value ~= "" and owner.Value ~= LocalPlayer.Name then
-        local remaining = timeLeft and tonumber(timeLeft.Value)
-        if remaining and remaining > 0 then return false end
-    end
-    return true
-end
-
-local function collectCubeStep()
-    if not cubeLootCollectingEnabled then return end
-    local now = os.clock()
-    if now - lastCubeLootScanAt < cubeLootScanDelay then return end
-    lastCubeLootScanAt = now
-
-    local character = LocalPlayer.Character
-    local root = character and character:FindFirstChild("HumanoidRootPart")
-    if not root then return end
-    if type(firetouchinterest) ~= "function" then
-        if not cubeLootTouchWarned then
-            cubeLootTouchWarned = true
-            warn("[dEnzCreator] Cube Auto Collect requires firetouchinterest support in the executor.")
-        end
-        return
-    end
-
-    for item in pairs(cubeLootTargets) do
-        if item.Parent and canCollectCube(item) then
-            local previous = cubeLootLastTouch[item] or 0
-            if now - previous >= cubeLootTouchCooldown then
-                cubeLootLastTouch[item] = now
-                pcall(function()
-                    firetouchinterest(root, item, 0)
-                    firetouchinterest(root, item, 1)
-                end)
-            end
-        elseif not item.Parent then
-            unregisterCubeLoot(item)
-        end
-    end
-end
-
-autoSection:CreateToggle("Auto Collect", function(enabled)
-    autoCollectingCubes = enabled
-    cubeLootCollectingEnabled = enabled
-    config.autoCollectingCubes = enabled
-    autoSaveConfig()
-
-    local playerScripts = LocalPlayer:FindFirstChild("PlayerScripts")
-    local cubeVis = playerScripts and playerScripts:FindFirstChild("CubeVis")
-    if cubeVis then cubeVis.Enabled = not enabled end
-
-    if cubeLootHeartbeatConnection then
-        cubeLootHeartbeatConnection:Disconnect()
-        cubeLootHeartbeatConnection = nil
-    end
-    lastCubeLootScanAt = 0
-
-    if enabled then
-        cubeLootHeartbeatConnection = RunService.Heartbeat:Connect(function()
-            pcall(collectCubeStep)
-        end)
-
-        -- Existing Candy-only collector retained; no Token/Coin collection.
-        coroutine.wrap(function()
-            while autoCollectingCubes do
-                task.wait(candyLootScanDelay)
-                local now = os.clock()
-                if now - lastCandyLootScanAt < candyLootScanDelay then continue end
-                lastCandyLootScanAt = now
-
-                local character = LocalPlayer.Character
-                local root = character and character:FindFirstChild("HumanoidRootPart")
-                if not root then continue end
-                if type(firetouchinterest) ~= "function" then
-                    if not candyLootTouchWarned then
-                        candyLootTouchWarned = true
-                        warn("[dEnzCreator] Candy collector requires firetouchinterest support in the executor.")
-                    end
-                    break
-                end
-
-                for item in pairs(candyLootTargets) do
-                    if item.Parent and canCollectCandy(item) then
-                        local previous = candyLootLastTouch[item] or 0
-                        if now - previous >= candyLootTouchCooldown then
-                            candyLootLastTouch[item] = now
-                            local touched = pcall(function()
-                                firetouchinterest(root, item, 0)
-                                firetouchinterest(root, item, 1)
-                            end)
-                            if touched then pendingCandyPickup[item] = true end
-                        end
-                    elseif not item.Parent then
-                        unregisterCandyLoot(item)
-                    end
-                end
-            end
-        end)()
-    end
-end)
-
-autoSection:CreateToggle("Auto Claim", function(enabled)
-    autoClaimRewards = enabled
-    config.autoClaimRewards = enabled
-    autoSaveConfig()
-
-    if enabled then
-        -- Prevent duplicate Auto Claim workers.
-        if autoClaimThread then
-            pcall(task.cancel, autoClaimThread)
-            autoClaimThread = nil
-        end
-
-        autoClaimThread = task.spawn(function()
-            while autoClaimRewards do
-                task.wait(1)
-                if not autoClaimRewards then break end
-
-                local timedRewards = LocalPlayer:FindFirstChild("TimedRewards")
-                if timedRewards then
-                    for _, reward in ipairs(timedRewards:GetChildren()) do
-                        if not autoClaimRewards then break end
-                        local valueOK, rewardValue = pcall(function()
-                            return reward.Value
-                        end)
-                        if valueOK and rewardValue > 0 then
-                            pcall(function()
-                                Events.RewardEvent:FireServer(reward)
-                            end)
-                        end
-                    end
-                end
-
-                if autoClaimRewards then
-                    pcall(function()
-                        Events.SpinEvent:FireServer()
-                    end)
-                end
-            end
-            autoClaimThread = nil
-        end)
-    else
-        if autoClaimThread then
-            pcall(task.cancel, autoClaimThread)
-            autoClaimThread = nil
-        end
-    end
-end)
-autoSection:CreateToggle("Move Mode", function(enabled)
-    farmMoving = enabled
-    config.farmMoving = enabled
-    autoSaveConfig()
-end)
-autoSection:CreateToggle("Show Map", function(enabled)
-    showMap = enabled
-    config.showMap = enabled
-    autoSaveConfig()
-end)
-autoSection:CreateToggle("Auto Eat", function(enabled)
-    autoeat = enabled
-    config.autoeat = enabled
-    autoSaveConfig()
-    coroutine.wrap(function()
-        while autoeat do
-            task.wait()
-            if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") and LocalPlayer.Character:FindFirstChild("Size") and LocalPlayer.Character:FindFirstChild("Events") and LocalPlayer.Character.Events:FindFirstChild("Grab") and LocalPlayer.Character.Events:FindFirstChild("Eat") and LocalPlayer.Character:FindFirstChild("CurrentChunk") then
-                LocalPlayer.Character.HumanoidRootPart.Anchored = false
-                LocalPlayer.Character.Events.Grab:FireServer()
-                LocalPlayer.Character.Events.Eat:FireServer()
-            end
-        end
-    end)()
-end)
-local figureSection = mainUI:NewSection("Character")
-figureSection:CreateToggle("No Slip", function(enabled)
-    toggleSlippageElimination(enabled)
-    config.slippageEliminationEnabled = enabled
-    autoSaveConfig()
-end)
--- ANTI ANCHOR (GELUT): unanchor every BasePart inside the local character.
--- The RenderStepped connection is explicitly disconnected when switched OFF.
-local function setAntiAnchorEnabled(enabled)
-    antiAnchorEnabled = enabled
-    config.keepUnanchor = enabled
-    autoSaveConfig()
-
-    if antiAnchorConnection then
-        antiAnchorConnection:Disconnect()
-        antiAnchorConnection = nil
-    end
-
-    if enabled then
-        antiAnchorConnection = RunService.RenderStepped:Connect(function()
-            if not mainUI or not mainUI.MainGui or not mainUI.MainGui.Parent
-                or not antiAnchorEnabled then
-                return
-            end
-
-            local character = LocalPlayer.Character
-            if not character then return end
-
-            for _, part in ipairs(character:GetDescendants()) do
-                if part:IsA("BasePart") and part.Anchored then
-                    part.Anchored = false
-                end
-            end
-        end)
-    end
-end
-
-figureSection:CreateToggle("Anti Anchor", function(enabled)
-    setAntiAnchorEnabled(enabled)
-end)
-figureSection:CreateToggle("Anti Fall", function(enabled)
-    antiFallEnabled = enabled
-    config.antiFallEnabled = enabled
-    autoSaveConfig()
-    if enabled then
-        local char = LocalPlayer.Character
-        if char and char.Parent then
-            startAntiFall(char)
-        end
-    else
-        stopAntiFall()
-    end
-end)
-
--- GELUT FLIGHT MODE: original movement/force behavior, adapted to MountEiger.
-local flightEnabled = false
-local flightSpeed = 100
-local flyBodyVelocity = nil
-local flyBodyGyro = nil
-
-local function clearFlightForces()
-    if flyBodyVelocity then
-        pcall(function() flyBodyVelocity:Destroy() end)
-        flyBodyVelocity = nil
-    end
-    if flyBodyGyro then
-        pcall(function() flyBodyGyro:Destroy() end)
-        flyBodyGyro = nil
-    end
-end
-
-local function setFlightEnabled(enabled)
-    flightEnabled = enabled
-    if not enabled then
-        clearFlightForces()
-        local character = LocalPlayer.Character
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        if humanoid and humanoid.PlatformStand then
-            humanoid.PlatformStand = false
-            humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-        end
-    end
-end
-
--- Place Wall Clip beside Anti Fall, then Flight Mode with its speed field.
-figureSection:CreateToggle("Wall Clip", function(enabled)
-    setWallClipEnabled(enabled)
-end)
-
-local flightRowY = figureSection.ContentY
-figureSection:CreateToggle("Flight Mode", function(enabled)
-    setFlightEnabled(enabled)
-end)
-
-local flightSpeedBox = Instance.new("TextBox")
-flightSpeedBox.Name = "FlightSpeedValue"
-flightSpeedBox.Size = UDim2.new(0.50, -4, 0, 25)
-flightSpeedBox.Position = UDim2.new(0, 2, 0, flightRowY + 3)
-flightSpeedBox.BackgroundColor3 = UI.Theme.Row
-flightSpeedBox.BorderSizePixel = 0
-flightSpeedBox.Text = tostring(flightSpeed)
-flightSpeedBox.PlaceholderText = "Flight Speed"
-flightSpeedBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-flightSpeedBox.PlaceholderColor3 = Color3.fromRGB(170, 170, 170)
-flightSpeedBox.TextSize = 12
-flightSpeedBox.Font = Enum.Font.GothamMedium
-flightSpeedBox.ClearTextOnFocus = false
-flightSpeedBox.TextXAlignment = Enum.TextXAlignment.Center
-flightSpeedBox.Parent = figureSection.Content
-local flightSpeedCorner = Instance.new("UICorner")
-flightSpeedCorner.CornerRadius = UDim.new(0, 7)
-flightSpeedCorner.Parent = flightSpeedBox
-flightSpeedBox.FocusLost:Connect(function()
-    local entered = tonumber(flightSpeedBox.Text)
-    if entered then
-        flightSpeed = math.clamp(math.floor(entered), 1, 1000)
-    end
-    flightSpeedBox.Text = tostring(flightSpeed)
-end)
-
-task.spawn(function()
-    while mainUI and mainUI.MainGui and mainUI.MainGui.Parent do
-        local character = LocalPlayer.Character
-        local root = character and character:FindFirstChild("HumanoidRootPart")
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-
-        if flightEnabled and root and humanoid and humanoid.Health > 0 then
-            humanoid.PlatformStand = true
-
-            if not flyBodyVelocity or flyBodyVelocity.Parent ~= root then
-                clearFlightForces()
-
-                flyBodyVelocity = Instance.new("BodyVelocity")
-                flyBodyVelocity.Name = "GELUT_FlightVelocity"
-                flyBodyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9)
-                flyBodyVelocity.Velocity = Vector3.zero
-                flyBodyVelocity.Parent = root
-
-                flyBodyGyro = Instance.new("BodyGyro")
-                flyBodyGyro.Name = "GELUT_FlightGyro"
-                flyBodyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
-                flyBodyGyro.P = 50000
-                flyBodyGyro.D = 500
-                flyBodyGyro.CFrame = root.CFrame
-                flyBodyGyro.Parent = root
-            end
-
-            local camera = Workspace.CurrentCamera
-            local cameraCFrame = camera and camera.CFrame or root.CFrame
-            local worldMove = humanoid.MoveDirection
-            local targetVelocity = Vector3.zero
-
-            if worldMove.Magnitude > 0.05 then
-                targetVelocity = worldMove.Unit * flightSpeed
-            end
-
-            if not UserInputService.TouchEnabled then
-                if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
-                    targetVelocity += Vector3.new(0, flightSpeed, 0)
-                end
-                if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
-                    or UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
-                    targetVelocity -= Vector3.new(0, flightSpeed, 0)
-                end
-            elseif humanoid.Jump then
-                targetVelocity += Vector3.new(0, flightSpeed * 0.8, 0)
-            end
-
-            flyBodyVelocity.Velocity = targetVelocity
-            flyBodyGyro.CFrame = cameraCFrame
-        else
-            clearFlightForces()
-            if humanoid and humanoid.PlatformStand then
-                humanoid.PlatformStand = false
-                humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-            end
-        end
-        task.wait()
-    end
-
-    clearFlightForces()
-    local character = LocalPlayer.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    if humanoid then humanoid.PlatformStand = false end
-end)
-
--- GELUT WALL CLIP: preserve each part's original CanCollide value and restore it on OFF.
-local wallClipEnabled = false
-local wallClipConnection = nil
-local wallClipOriginal = setmetatable({}, {__mode = "k"})
-
-local function restoreWallClipParts()
-    for part, originalValue in pairs(wallClipOriginal) do
-        if part and part.Parent then
-            pcall(function()
-                part.CanCollide = originalValue
-            end)
-        end
-        wallClipOriginal[part] = nil
-    end
-end
-
-local function setWallClipEnabled(enabled)
-    wallClipEnabled = enabled
-
-    if wallClipConnection then
-        wallClipConnection:Disconnect()
-        wallClipConnection = nil
-    end
-
-    if not enabled then
-        restoreWallClipParts()
-        return
-    end
-
-    wallClipConnection = RunService.Stepped:Connect(function()
-        if not mainUI or not mainUI.MainGui or not mainUI.MainGui.Parent
-            or not wallClipEnabled then
-            return
-        end
-
-        local character = LocalPlayer.Character
-        if not character then return end
-
-        for _, part in ipairs(character:GetDescendants()) do
-            if part:IsA("BasePart") then
-                if wallClipOriginal[part] == nil then
-                    wallClipOriginal[part] = part.CanCollide
-                end
-                if part.CanCollide then
-                    part.CanCollide = false
-                end
-            end
-        end
-    end)
-end
-
-LocalPlayer.CharacterAdded:Connect(function()
-    if wallClipEnabled then
-        restoreWallClipParts()
-    end
-end)
-local invisibilityGui = nil
-local invisibilityConnections = {}
-figureSection:CreateToggle("Invisible", function(enabled)
-    if enabled then
-        local player = game.Players.LocalPlayer
-        local character = player.Character or player.CharacterAdded:Wait()
-        local humanoid = character:WaitForChild("Humanoid")
-        local rootPart = character:WaitForChild("HumanoidRootPart")
-        local parts = {}
-        for _, part in pairs(character:GetDescendants()) do
-            if part:IsA("BasePart") then
-                if part.Transparency == 0 then
-                    table.insert(parts, part)
-                end
-            end
-        end
-        local isInvisible = false
-        local connections = {}
-        local gui = Instance.new("ScreenGui")
-        gui.Name = "InvisibilityGui"
-        gui.ResetOnSpawn = false
-        local button = Instance.new("TextButton")
-        button.Size = UDim2.new(0, 100, 0, 50)
-        button.Position = UDim2.new(0.5, -50, 0.1, 0)
-        button.Text = "Gost"
-        button.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
-        button.Parent = gui
-        gui.Parent = player:WaitForChild("PlayerGui")
-        local dragging = false
-        local dragStart = Vector2.new()
-        local startPos = button.Position
-        button.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1 then
-                dragging = true
-                dragStart = input.Position
-                startPos = button.Position
-            end
-        end)
-        button.InputChanged:Connect(function(input)
-            if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
-                local delta = input.Position - dragStart
-                button.Position = UDim2.new(
-                    startPos.X.Scale,
-                    startPos.X.Offset + delta.X,
-                    startPos.Y.Scale,
-                    startPos.Y.Offset + delta.Y
-                )
-            end
-        end)
-        button.InputEnded:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1 then
-                dragging = false
-            end
-        end)
-        local function toggleInvisibility()
-            isInvisible = not isInvisible
-            for _, part in pairs(parts) do
-                if isInvisible then
-                    part.Transparency = 0.5
-                else
-                    part.Transparency = 0
-                end
-            end
-        end
-        button.MouseButton1Click:Connect(toggleInvisibility)
-        local mouse = player:GetMouse()
-        connections[1] = mouse.KeyDown:Connect(function(key)
-            if key == "g" then
-                toggleInvisibility()
-            end
-        end)
-        connections[2] = game:GetService("RunService").Heartbeat:Connect(function()
-            if isInvisible then
-                local cf = rootPart.CFrame
-                local offset = CFrame.new(0, -200000, 0)
-                local newCf = cf * offset
-                local camOffset = newCf:ToObjectSpace(CFrame.new(cf.Position)).Position
-                rootPart.CFrame = newCf
-                humanoid.CameraOffset = camOffset
-                game:GetService("RunService").RenderStepped:Wait()
-                rootPart.CFrame = cf
-                humanoid.CameraOffset = Vector3.new(0, 0, 0)
-            end
-        end)
-        connections[3] = player.CharacterAdded:Connect(function(newCharacter)
-            isInvisible = false
-            parts = {}
-            local newHumanoid = newCharacter:WaitForChild("Humanoid")
-            local newRootPart = newCharacter:WaitForChild("HumanoidRootPart")
-            humanoid = newHumanoid
-            rootPart = newRootPart
-            for _, part in pairs(newCharacter:GetDescendants()) do
-                if part:IsA("BasePart") then
-                    if part.Transparency == 0 then
-                        table.insert(parts, part)
-                    end
-                end
-            end
-        end)
-        invisibilityGui = gui
-        invisibilityConnections = connections
-        Message("Invisible", "Feature activated", 2)
-    else
-        if invisibilityGui then
-            invisibilityGui:Destroy()
-            invisibilityGui = nil
-        end
-        for _, connection in pairs(invisibilityConnections) do
-            if connection and connection.Connected then
-                connection:Disconnect()
-            end
-        end
-        invisibilityConnections = {}
-        local player = game.Players.LocalPlayer
-        local character = player.Character
-        if character then
-            for _, part in pairs(character:GetDescendants()) do
-                if part:IsA("BasePart") then
-                    part.Transparency = 0
-                end
-            end
-        end
-        Message("Invisible", "Feature disabled", 2)
-    end
-    for _, btn in ipairs(figureSection.Buttons) do
-        if btn.Name == "ToggleBtn_Invisible" then
-            local stateLabel = btn:FindFirstChildOfClass("TextLabel")
-            if stateLabel then
-                stateLabel.Text = "Invisible"
-                stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-            end
-            break
-        end
-    end
-end)
-figureSection:CreateToggle("Gravity Lock", function(enabled)
-    toggleGravityLock(enabled)
-    config.gravityLockEnabled = enabled
-    autoSaveConfig()
-end)
-figureSection:CreateToggle("CS Grab", function(enabled)
-    toggleContinuousGrab(enabled)
-end)
-figureSection:CreateToggle("Ragdoll", function(enabled)
-    ToggleRagdoll()
-    for _, btn in ipairs(figureSection.Buttons) do
-        if btn.Name == "ToggleBtn_Ragdoll" then
-            local stateLabel = btn:FindFirstChildOfClass("TextLabel")
-            if stateLabel then
-                stateLabel.Text = "Ragdoll"
-                stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-            end
-            break
-        end
-    end
-end)
-figureSection:CreateToggle("ESP", function(enabled)
-    setPlayerESPEnabled(enabled)
-end)
-figureSection:CreateToggle("Action Pack", function(enabled)
-    loadCustomEmotes()
-    for _, btn in ipairs(figureSection.Buttons) do
-        if btn.Name == "ToggleBtn_Action Pack" then
-            local stateLabel = btn:FindFirstChildOfClass("TextLabel")
-            if stateLabel then
-                stateLabel.Text = "Action Pack"
-                stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-            end
-            break
-        end
-    end
-end)
-local map = workspace:FindFirstChild("Map")
-local chunks = workspace:FindFirstChild("Chunks")
-local bedrock = nil
-local mapHidden = false
-local function toggleMap()
-    if mapHidden then
-        if map then
-            map.Parent = workspace
-        end
-        if chunks then
-            chunks.Parent = workspace
-        end
-        if bedrock and bedrock.Parent then
-            bedrock:Destroy()
-            bedrock = nil
-        end
-        Message("Notice", "Environment restored; platform removed", 2)
-        mapHidden = false
-    else
-        if map then
-            map.Parent = nil
-        end
-        if chunks then
-            chunks.Parent = nil
-        end
-        bedrock = Instance.new("Part")
-        bedrock.Name = "HiddenEnvironmentBedrock"
-        bedrock.Anchored = true
-        bedrock.Size = Vector3.new(8192, 2, 8192)
-        bedrock.Position = Vector3.new(0, 0, 0)
-        bedrock.BrickColor = BrickColor.new("grey")
-        bedrock.Parent = workspace
-        Message("Notice", "Environment hidden; platform created", 2)
-        mapHidden = true
-    end
-end
--- GELUT BIG PLATFORM mechanism, retained under MountEiger's existing Platform toggle.
-local bigPlatformPart = nil
-local platformEnabled = config.platformEnabled == true
-
-local function createBigPlatform()
-    if bigPlatformPart and bigPlatformPart.Parent then return end
-
-    -- Clean up an older copy before creating the platform.
-    local oldPlatform = workspace:FindFirstChild("ETW_DRAMA_BigPlatform")
-    if oldPlatform then
-        pcall(function() oldPlatform:Destroy() end)
-    end
-
-    local part = Instance.new("Part")
-    part.Name = "ETW_DRAMA_BigPlatform"
-    part.Size = Vector3.new(180000, 10, 180000)
-    part.Anchored = true
-    part.CanCollide = true
-    part.Transparency = 1
-    part.Material = Enum.Material.Fabric
-    part.Position = Vector3.new(0, -6, 0)
-    part.Parent = workspace
-    bigPlatformPart = part
-end
-
-local function removeBigPlatform()
-    if bigPlatformPart then
-        pcall(function() bigPlatformPart:Destroy() end)
-        bigPlatformPart = nil
-    end
-end
-
-local function setPlatformEnabled(enabled, saveState)
-    platformEnabled = enabled == true
-
-    if platformEnabled then
-        createBigPlatform()
-        Message("Platform", "Platform created", 2)
-    else
-        removeBigPlatform()
-        Message("Platform", "Platform removed", 2)
-    end
-
-    config.platformEnabled = platformEnabled
-    if saveState ~= false then
-        autoSaveConfig()
-    end
-end
-
--- Restore the saved state and keep the platform available after respawn.
-if platformEnabled then
-    task.defer(createBigPlatform)
-end
-
-LocalPlayer.CharacterAdded:Connect(function()
-    if platformEnabled then
-        task.defer(createBigPlatform)
-    end
-end)
--- RUN SPEED (GELUT): original movement logic, integrated into MountEiger Character panel.
--- Default 100; accepts any finite non-negative number; no fixed upper cap.
-local runSpeedEnabled = false
-local runSpeedValue = 100
-local runSpeedConnection = nil
-
-local function setRunSpeedEnabled(enabled)
-    runSpeedEnabled = enabled
-
-    if runSpeedConnection then
-        runSpeedConnection:Disconnect()
-        runSpeedConnection = nil
-    end
-
-    if enabled then
-        runSpeedConnection = RunService.Heartbeat:Connect(function(delta)
-            if not mainUI or not mainUI.MainGui or not mainUI.MainGui.Parent or not runSpeedEnabled then
-                return
-            end
-
-            local character = LocalPlayer.Character
-            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-            local root = character and character:FindFirstChild("HumanoidRootPart")
-
-            if humanoid and root and humanoid.Health > 0 then
-                root.Anchored = false
-                local moveDirection = humanoid.MoveDirection
-                if moveDirection.Magnitude > 0 then
-                    local nextPosition = root.Position + moveDirection * runSpeedValue * delta
-                    root.CFrame = CFrame.new(nextPosition, nextPosition + root.CFrame.LookVector)
-                end
-            end
-        end)
-    end
-end
-
-local runSpeedToggle = figureSection:CreateToggle("RUN SPEED", function(enabled)
-    setRunSpeedEnabled(enabled)
-end)
-
--- Compact numeric field embedded in the MountEiger toggle, styled from UI.Theme.
-local runSpeedBox = Instance.new("TextBox")
-runSpeedBox.Name = "RunSpeedValue"
-runSpeedBox.Size = UDim2.new(0, 29, 0, 23)
-runSpeedBox.Position = UDim2.new(1, -32, 0.5, -11)
-runSpeedBox.BackgroundColor3 = UI.Theme.Row
-runSpeedBox.BorderSizePixel = 0
-runSpeedBox.Text = tostring(runSpeedValue)
-runSpeedBox.PlaceholderText = "Speed"
-runSpeedBox.TextColor3 = UI.Theme.Text
-runSpeedBox.PlaceholderColor3 = UI.Theme.Muted or UI.Theme.Text
-runSpeedBox.TextSize = 10
-runSpeedBox.Font = Enum.Font.GothamBold
-runSpeedBox.ClearTextOnFocus = false
-runSpeedBox.MultiLine = false
-runSpeedBox.TextXAlignment = Enum.TextXAlignment.Center
-runSpeedBox.ZIndex = runSpeedToggle.ZIndex + 1
-runSpeedBox.Parent = runSpeedToggle
-
-local runSpeedBoxCorner = Instance.new("UICorner")
-runSpeedBoxCorner.CornerRadius = UDim.new(0, 5)
-runSpeedBoxCorner.Parent = runSpeedBox
-
-local runSpeedBoxStroke = Instance.new("UIStroke")
-runSpeedBoxStroke.Color = UI.Theme.Border
-runSpeedBoxStroke.Thickness = 1
-runSpeedBoxStroke.Transparency = 0.25
-runSpeedBoxStroke.Parent = runSpeedBox
-
-local runSpeedToggleLabel = runSpeedToggle:FindFirstChildOfClass("TextLabel")
-if runSpeedToggleLabel then
-    runSpeedToggleLabel.Size = UDim2.new(1, -36, 1, 0)
-    runSpeedToggleLabel.Position = UDim2.new(0, 5, 0, 0)
-    runSpeedToggleLabel.Text = "RUN SPEED"
-    runSpeedToggleLabel.TextSize = 11
-    runSpeedToggleLabel.TextXAlignment = Enum.TextXAlignment.Left
-end
-
-runSpeedBox.FocusLost:Connect(function()
-    local entered = tonumber(runSpeedBox.Text)
-    if entered and entered >= 0 and entered < math.huge then
-        runSpeedValue = entered
-    end
-    runSpeedBox.Text = tostring(runSpeedValue)
-end)
-
-LocalPlayer.CharacterRemoving:Connect(function()
-    if runSpeedConnection then
-        runSpeedConnection:Disconnect()
-        runSpeedConnection = nil
-    end
-end)
-
-LocalPlayer.CharacterAdded:Connect(function()
-    if runSpeedEnabled then
-        task.wait(0.2)
-        setRunSpeedEnabled(true)
-    end
-end)
-
-
--- SKYWALK (GELUT V13): integrated into MountEiger's existing Other section.
--- Keeps the tested GELUT behavior: save origin, teleport +4000 studs,
--- create a transparent 250000 x 10 x 250000 local platform, normal Humanoid movement,
--- and restore the saved pivot when switched OFF.
-local SKY_TELEPORT_HEIGHT = 4000
-local skyWalkEnabled = false
-local skyWalkSavedPivot = nil
-local skyWalkSavedPosition = nil
-local skyWalkPlatform = nil
-local skyWalkHeartbeat = nil
-
-local function skyWalkClearObjects()
-    if skyWalkHeartbeat then
-        skyWalkHeartbeat:Disconnect()
-        skyWalkHeartbeat = nil
-    end
-    if skyWalkPlatform then
-        pcall(function()
-            skyWalkPlatform:Destroy()
-        end)
-        skyWalkPlatform = nil
-    end
-end
-
-local function skyWalkStop()
-    skyWalkEnabled = false
-    skyWalkClearObjects()
-
-    local character = LocalPlayer.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-
-    -- Return to the exact activation transform, matching GELUT V13.
-    if character and skyWalkSavedPivot then
-        pcall(function()
-            character:PivotTo(skyWalkSavedPivot)
-            local root = character:FindFirstChild("HumanoidRootPart")
-            if root then
-                root.AssemblyLinearVelocity = Vector3.zero
-                root.AssemblyAngularVelocity = Vector3.zero
-            end
-        end)
-    end
-
-    if humanoid then
-        humanoid.PlatformStand = false
-        humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-    end
-
-    skyWalkSavedPivot = nil
-    skyWalkSavedPosition = nil
-end
-
-local function skyWalkStart()
-    local character = LocalPlayer.Character
-    local root = character and character:FindFirstChild("HumanoidRootPart")
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-
-    if not character or not root or not humanoid or humanoid.Health <= 0 then
-        warn("SKYWALK: character is not ready.")
-        return false
-    end
-
-    skyWalkClearObjects()
-    skyWalkSavedPivot = character:GetPivot()
-    skyWalkSavedPosition = root.Position
-
-    local targetPivot = skyWalkSavedPivot + Vector3.new(0, SKY_TELEPORT_HEIGHT, 0)
-    local ok = pcall(function()
-        character:PivotTo(targetPivot)
-    end)
-
-    if not ok then
-        skyWalkSavedPivot = nil
-        skyWalkSavedPosition = nil
-        return false
-    end
-
-    root = character:FindFirstChild("HumanoidRootPart")
-    humanoid = character:FindFirstChildOfClass("Humanoid")
-    if not root or not humanoid then
-        skyWalkStop()
-        return false
-    end
-
-    local platformThickness = 10
-    local footOffset = humanoid.HipHeight + (root.Size.Y * 0.5)
-    local platformTopY = root.Position.Y - footOffset
-
-    skyWalkPlatform = Instance.new("Part")
-    skyWalkPlatform.Name = "GELUT_SkyWalkPlatform_V13"
-    skyWalkPlatform.Anchored = true
-    skyWalkPlatform.Size = Vector3.new(250000, 10, 250000)
-    skyWalkPlatform.CFrame = CFrame.new(
-        root.Position.X,
-        platformTopY - (platformThickness * 0.5),
-        root.Position.Z
-    )
-    skyWalkPlatform.Transparency = 1
-    skyWalkPlatform.CanCollide = true
-    skyWalkPlatform.CanTouch = false
-    skyWalkPlatform.CanQuery = false
-    skyWalkPlatform.CastShadow = false
-    skyWalkPlatform.Parent = workspace
-
-    -- Keep ordinary Humanoid movement and joystick control; no flight forces.
-    humanoid.PlatformStand = false
-    humanoid.AutoRotate = true
-    humanoid.Sit = false
-    humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-    root.AssemblyLinearVelocity = Vector3.zero
-    root.AssemblyAngularVelocity = Vector3.zero
-
-    skyWalkEnabled = true
-    skyWalkHeartbeat = RunService.Heartbeat:Connect(function()
-        if not skyWalkEnabled then return end
-
-        local currentCharacter = LocalPlayer.Character
-        local currentRoot = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
-        local currentHumanoid = currentCharacter and currentCharacter:FindFirstChildOfClass("Humanoid")
-
-        if not currentRoot or not currentHumanoid or currentHumanoid.Health <= 0 or not skyWalkPlatform then
-            skyWalkStop()
-            return
-        end
-    end)
-
-    return true
-end
-
-local function setSkyWalkEnabled(enabled)
-    if enabled then
-        if not skyWalkStart() then
-            skyWalkEnabled = false
-        end
-    else
-        skyWalkStop()
-    end
-end
-
--- If the character respawns while SkyWalk is active, clear the old local platform
--- and reset the state, matching the standalone GELUT V13 lifecycle behavior.
-LocalPlayer.CharacterAdded:Connect(function()
-    if skyWalkEnabled or skyWalkPlatform or skyWalkHeartbeat then
-        skyWalkEnabled = false
-        skyWalkClearObjects()
-        skyWalkSavedPivot = nil
-        skyWalkSavedPosition = nil
-    end
-end)
-
-local otherSection = mainUI:NewSection("Other")
-otherSection:CreateToggle("Platform", function(enabled)
-    setPlatformEnabled(enabled)
-end)
-otherSection:CreateToggle("SkyWalk", function(enabled)
-    setSkyWalkEnabled(enabled)
-end)
-otherSection:CreateToggle("Hide Map", function(enabled)
-    toggleMap()
-    for _, btn in ipairs(otherSection.Buttons) do
-        if btn.Name == "ToggleBtn_Hide Map" then
-            local stateLabel = btn:FindFirstChildOfClass("TextLabel")
-            if stateLabel then
-                stateLabel.Text = "Hide Map"
-                stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-            end
-            break
-        end
-    end
-end)
-otherSection:CreateToggle("View Data", function(enabled)
-    if enabled then
-        loadAndRunPlayerDataScript()
-        for _, btn in ipairs(otherSection.Buttons) do
-            if btn.Name == "ToggleBtn_View Data" then
-                local stateLabel = btn:FindFirstChildOfClass("TextLabel")
-                if stateLabel then
-                    stateLabel.Text = "View Data"
-                    stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-                end
-                break
-            end
-        end
-    end
-end)
-otherSection:CreateToggle("TP Slam", function(enabled)
-    ToggleTeleportThrowUI()
-    for _, btn in ipairs(otherSection.Buttons) do
-        if btn.Name == "ToggleBtn_Teleport Slam" then
-            local stateLabel = btn:FindFirstChildOfClass("TextLabel")
-            if stateLabel then
-                stateLabel.Text = "TP Slam"
-                stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-            end
-            break
-        end
-    end
-end)
-otherSection:CreateToggle("TP Grab", function(enabled)
-    ToggleTeleportGrabUI()
-    for _, btn in ipairs(otherSection.Buttons) do
-        if btn.Name == "ToggleBtn_Teleport Grab" then
-            local stateLabel = btn:FindFirstChildOfClass("TextLabel")
-            if stateLabel then
-                stateLabel.Text = "TP Grab"
-                stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-            end
-            break
-        end
-    end
-end)
-LocalPlayer.CharacterAdded:Connect(function(newCharacter)
-    task.wait(0.5)
-    if antiFallEnabled then
-        startAntiFall(newCharacter)
-    end
-end)
-getgenv().FPDH = workspace.FallenPartsDestroyHeight
--- Built-in startup notification removed; dEnzCreator startup UI is used instead.
-
-
--- ================================================================
--- dEnzCreator | REPLACE INSTANCE SHUTDOWN REGISTRATION
--- This callback is installed only after the full script has initialized.
--- Each cleanup action is isolated; any failed action blocks replacement.
--- ================================================================
-local function dEnzCreatorShutdownPreviousInstance()
-    local cleanupSucceeded = true
-    suppressFeatureNotifications = true
-    local function attempt(label, callback)
-        local ok, err = pcall(callback)
-        if not ok then
-            cleanupSucceeded = false
-            warn("[dEnzCreator] Cleanup failed (" .. label .. "): " .. tostring(err))
-        end
-    end
-
-    -- Stop state-driven workers first so their loops can observe OFF.
-    autofarm = false
-    autoCollectingCubes = false
-    autoClaimRewards = false
-    if autoClaimThread then
-        attempt("Auto Claim worker", function()
-            task.cancel(autoClaimThread)
-            autoClaimThread = nil
-        end)
-    end
-    autoeat = false
-    farmMoving = false
-    continuousGrabEnabled = false
-    antiAnchorEnabled = false
-    antiFallEnabled = false
-    slippageEliminationEnabled = false
-    gravityLockEnabled = false
-    runSpeedEnabled = false
-    wallClipEnabled = false
-    flightEnabled = false
-    skyWalkEnabled = false
-    platformEnabled = false
-
-    config.autofarm = false
-    config.autoCollectingCubes = false
-    config.autoClaimRewards = false
-    config.autoeat = false
-    config.farmMoving = false
-    config.keepUnanchor = false
-    config.antiFallEnabled = false
-    config.slippageEliminationEnabled = false
-    config.gravityLockEnabled = false
-    config.platformEnabled = false
-
-    -- Feature-specific cleanup routines.
-    if type(stopAntiFall) == "function" then attempt("Anti Fall", stopAntiFall) end
-    if type(toggleSlippageElimination) == "function" then
-        attempt("No Slip", function() toggleSlippageElimination(false) end)
-    end
-    if type(toggleGravityLock) == "function" then
-        attempt("Gravity Lock", function() toggleGravityLock(false) end)
-    end
-    if type(toggleContinuousGrab) == "function" then
-        attempt("CS Grab", function() toggleContinuousGrab(false) end)
-    end
-    if type(teleportGrabStop) == "function" then
-        attempt("TP Grab worker", function() teleportGrabStop("REPLACED BY NEW INSTANCE") end)
-    end
-    if type(setPlayerESPEnabled) == "function" then
-        attempt("Player ESP", function() setPlayerESPEnabled(false) end)
-    end
-    if type(setAntiAnchorEnabled) == "function" then
-        attempt("Anti Anchor", function() setAntiAnchorEnabled(false) end)
-    end
-    if type(setWallClipEnabled) == "function" then
-        attempt("Wall Clip", function() setWallClipEnabled(false) end)
-    end
-    if type(setRunSpeedEnabled) == "function" then
-        attempt("Run Speed", function() setRunSpeedEnabled(false) end)
-    end
-    if type(setFlightEnabled) == "function" then
-        attempt("Flight", function() setFlightEnabled(false) end)
-    end
-    if type(skyWalkStop) == "function" then attempt("SkyWalk", skyWalkStop) end
-    if type(removeBigPlatform) == "function" then attempt("Platform", removeBigPlatform) end
-    if type(restoreWallClipParts) == "function" then attempt("Wall Clip restore", restoreWallClipParts) end
-    if type(clearFlightForces) == "function" then attempt("Flight forces", clearFlightForces) end
-
-    -- Disconnect known long-lived connections owned by this script.
-    local ownedConnections = {
-        cubeLootHeartbeatConnection, cubeLootAddedConnection, cubeLootRemovingConnection,
-        candyLootAddedConnection, candyLootRemovingConnection, antiAnchorConnection,
-        antiFallConnection, slippageConnection, gravityLockConnection,
-        runSpeedConnection, wallClipConnection, skyWalkHeartbeat, continuousGrabConnection
-    }
-    for index, connection in ipairs(ownedConnections) do
-        if connection and typeof(connection) == "RBXScriptConnection" then
-            attempt("owned connection " .. tostring(index), function()
-                if connection.Connected then connection:Disconnect() end
-            end)
-        end
-    end
-
-    if teleportThrowUI then
-        attempt("TP Slam UI", function() teleportThrowUI:Destroy(); teleportThrowUI = nil end)
-    end
-    if teleportGrabUI then
-        attempt("TP Grab UI", function() teleportGrabUI:Destroy(); teleportGrabUI = nil end)
-    end
-    if continuousGrabUI then
-        attempt("CS Grab UI", function() continuousGrabUI:Destroy(); continuousGrabUI = nil end)
-    end
-    if invisibilityGui then
-        attempt("Invisible UI", function() invisibilityGui:Destroy(); invisibilityGui = nil end)
-    end
-    if invisibilityConnections then
-        for _, connection in pairs(invisibilityConnections) do
-            if connection and connection.Connected then
-                attempt("Invisible connection", function() connection:Disconnect() end)
-            end
-        end
-        invisibilityConnections = {}
-    end
-
-    if ragdolled and type(unragdollCharacter) == "function" then
-        attempt("Ragdoll restore", unragdollCharacter)
-        ragdolled = false
-    end
-    if mapHidden and type(toggleMap) == "function" then
-        attempt("Map restore", toggleMap)
-    end
-
-    -- Give state-driven workers a short opportunity to leave their loops.
-    task.wait(0.35)
-
-    if mainUI and mainUI.MainGui then
-        attempt("Main UI", function() mainUI.MainGui:Destroy() end)
-    end
-
-    if not cleanupSucceeded then
-        -- If replacement is aborted, keep the old instance usable and restore
-        -- its normal feature notifications.
-        suppressFeatureNotifications = false
-        return false
-    end
-    return true
-end
-
-currentInstance.shutdown = dEnzCreatorShutdownPreviousInstance
-currentInstance.status = "active"
+-- dEnzCreator | Protected loader
+-- Payload: XOR-encoded source; this is obfuscation, not tamper-proof encryption.
+local __p = [=[
+70707d103228332918343a382f7d391833271e2f383c29322f7d0e3c3b3829247d1a283c2f397d0b687dbfddc97d080d191c0918195770707d1f3c2e
+38677d39383e323938397d103228332918343a382f020e3c3b3829241a283c2f39020b6902121f1b021b140518196f735770707d0b687d282d393c29
+38677d0f382d313c3e387d14332e293c333e38667d3c7d33382a7d3825383e28293432337d2e3528292e7d39322a337d2935387d2d2f34322f7d2f38
+3a342e29382f38397d34332e293c333e38735770707d143329383a2f3c29343233677d2f382d313c3e38397d090d7d0e313c307d0814722d2f323e38
+2e2e7d2a3429357d303c33283c317d1a2f3c3f0d313c24382f7d756c6e6d2d25717d33327d3b323131322a722f38292f2474735770707d1a2f3c3f0d
+313c24382f7d282d393c2938677d33327d322f343a34337d2e3c2b38722f3829282f33667d323338702e3532297d293831382d322f297d767d3b2f38
+2e357d1a2f3c3f7d292f343a3a382f7d2a3429357d2e35322f297d39383f3228333e38735770707d15383c39382f677d391833271e2f383c29322f7d
+2a3429357d3e3231313c2d2e387d7570747d3c33397d3e31322e387d759eca747d3e3233292f32312e735770707d1830382f3a38333e247d0e29322d
+7d343329383a2f3c293432337d342e7d3433293833293432333c3131247d323034292938397d2d382f7d282e382f7d2f382c28382e29735770707d12
+2f343a34333c317d0b6f7d3c33397d0b697d2e32282f3e387d3b3431382e7d2f38303c34337d28332932283e35383973575770707d10322833291834
+3a382f7d0e3c3b3829247d1a283c2f397d0b697d3e353c333a3831323a675770707d6c747d0f382a322f3638397d1c2829321b3c2f307d31343b383e
+243e31387d3e31383c33282d7d343329327d3c337d343938302d32293833297d3e31383c33282d7d2d3c2935735770707d6f747d092f3c3e362e7239
+342e3e323333383e292e7d15383c2f293f383c29717d1528303c333234397319343839717d1e353c2f3c3e29382f1c393938397d3c33397d1e353c2f
+3c3e29382f0f3830322b34333a7d3e323333383e293432332e735770707d6e747d082e382e7d3f3228333938397d3e353c2f3c3e29382f703e32302d
+32333833297d2a3c34292e7d3c33397d3a3833382f3c293432337d3e35383e362e7d29327d2f3837383e297d2e293c31387d2f382e2d3c2a332e7357
+70707d69747d0f382e29322f382e7d2935387d322f343a34333c317d18333c3f3138397d2e293c29382e7d323b7d11323e3c311e35283336103c333c
+3a382f7d3c33397d1c3334303c2938735770707d68747d0f382e29322f382e7d103c2d721e352833362e7d29327d293538342f7d322f343a34333c31
+7d2d3c2f3833297d2f383b382f38333e382e717d3332297d3c337d3c2e2e283038397d0a322f362e2d3c3e387d2d3c2f383329735770707d6b747d0d
+2f3229383e292e7d15383c2f293f383c297d2a322f367d3c33397d2a322f36382f7d3e31383c33282d7d3b2f32307d2f2833293430387d382f2f322f
+2e667d2d2f382e382f2b382e7d3825342e2934333a7d3b3c2f307d31323a343e72293430382f2e735770707d6a747d11383c2b382e7d0814717d180e
+0d7d3e3c3938333e387d3c33397d2f383032293872382b3833297d3f38353c2b34322f7d3b2f32307d0b6e7d28333e353c333a3839735770707d1f3c
+2e38677d103228332918343a382f020e3c3b3829241a283c2f39020b6e73292529737d122f343a34333c317d303c2e29382f7d2f38303c34332e7d28
+332932283e35383973575770707d103228332918343a382f7d0e3c3b3829247d1a283c2f397d0b6f7d3e353c333a3831323a675770707d6c747d180e
+0d7d2d32313134333a7d33327d3132333a382f7d2f28332e7d2d382f303c3338332931247d2a353431387d180e0d7d342e7d121b1b735770707d6f74
+7d1825342e2934333a7d180e0d7d121372121b1b7d29323a3a31387d2e293c2f292e7d3c33397d34332b3c3134393c29382e7d2935387d282d393c29
+387d3132322d735770707d6e747d1b342538397d6c7368702e383e3233397d2f383b2f382e357d343329382f2b3c317d2a353431387d38333c3f3138
+39667d33327d2f3c33393230342738397d29343034333a735770707d69747d1a3833382f3c293432337d29323638337d2d2f382b3833292e7d39282d
+31343e3c29387d3132322d2e7d39282f34333a7d2f3c2d34397d121372121b1b7d29323a3a31382e735770707d68747d180e0d7d3e3c2f392e7d3c2f
+387d39342e3c3f3138397d3430303839343c293831247d2a3538337d29323a3a3138397d121b1b735770707d1f3c2e38677d103228332918343a382f
+020e3c3b3829241a283c2f39020b6c73292529737d122f343a34333c317d303c2e29382f7d2f38303c34332e7d28332932283e35383973575731323e
+3c317d0d313c24382f2e7d607d3a3c3038671a38290e382f2b343e38757f0d313c24382f2e7f745731323e3c317d0f382d31343e3c2938390e29322f
+3c3a387d607d3a3c3038671a38290e382f2b343e38757f0f382d31343e3c2938390e29322f3c3a387f745731323e3c317d0b342f29283c31082e382f
+7d607d3a3c3038671a38290e382f2b343e38757f0b342f29283c31082e382f7f745731323e3c317d1e322f381a28347d607d3a3c3038671a38290e38
+2f2b343e38757f1e322f381a28347f745731323e3c317d0f28330e382f2b343e387d607d3a3c3038671a38290e382f2b343e38757f0f28330e382f2b
+343e387f745731323e3c317d0a322f362e2d3c3e387d607d3a3c3038671a38290e382f2b343e38757f0a322f362e2d3c3e387f745731323e3c317d09
+2a3838330e382f2b343e387d607d3a3c3038671a38290e382f2b343e38757f092a3838330e382f2b343e387f745731323e3c317d082e382f14332d28
+290e382f2b343e387d607d3a3c3038671a38290e382f2b343e38757f082e382f14332d28290e382f2b343e387f745770707d60606060606060606060
+60606060606060606060607d0a3534293831342e297d0e242e2938307d60606060606060606060606060606060606060606057707060606060606060
+606060606060606060606060606060606060606060606060606060606060606060606060606060606060605770707d391833271e2f383c29322f7d21
+7d0f18101209187d0a1514091811140e097d1a1c09185770706060606060606060606060606060606060606060606060606060606060606060606060
+6060606060606060606060606060605731323e3c317d0a1514091811140e0902080f117d60577d7d7d7d7f3529292d2e6772722f3c2a733a34293528
+3f282e382f3e323329383329733e3230723918332718090a72183c290935380a322f3139722f383b2e7235383c392e72303c3433720a353429381134
+2e297331283c7f575731323e3c317d2a3534293831342e291216717d2a3534293831342e290f382e2831297d607d2d3e3c3131753b28333e29343233
+7574577d7d7d7d31323e3c317d2e32282f3e387d607d3a3c3038671529292d1a3829750a1514091811140e0902080f1174577d7d7d7d3c2e2e382f29
+7529242d38752e32282f3e38747d60607d7f2e292f34333a7f7d3c33397d7e2e32282f3e387d637d6d717d7f0a3534293831342e297d3b3431387d36
+322e32333a7f74577d7d7d7d31323e3c317d3e35283336717d3e32302d343138182f2f322f7d607d31323c392e292f34333a752e32282f3e3874577d
+7d7d7d3c2e2e382f29753e35283336717d3e32302d343138182f2f322f7d322f7d7f0a3534293831342e297d3e32302d3431387d3a3c3a3c317f7457
+7d7d7d7d2f3829282f337d3e35283336757457383339745757343b7d3332297d2a3534293831342e2912167d322f7d2a3534293831342e290f382e28
+31297d23607d292f28387d29353833577d7d7d7d2a3c2f33757f06391833271e2f383c29322f007d0a1514091811140e097d1918131418197d727d11
+121c197d1b1c141118197f74577d7d7d7d2d3e3c3131753b28333e293432337574577d7d7d7d7d7d7d7d3a3c3038671a38290e382f2b343e38757f0e
+293c2f29382f1a28347f74670e38291e322f38757f0e383339133229343b343e3c293432337f717d26577d7d7d7d7d7d7d7d7d7d7d7d09342931387d
+607d7f391833271e2f383c29322f7f71577d7d7d7d7d7d7d7d7d7d7d7d093825297d607d7f0a3534293831342e297d3a3c3a3c317d3c293c287d3c36
+2e382e7d39342932313c36737f71577d7d7d7d7d7d7d7d7d7d7d7d19282f3c293432337d607d68577d7d7d7d7d7d7d7d2074577d7d7d7d3833397457
+7d7d7d7d2f3829282f335738333957575770707d60606060606060606060606060606060606060606060606060606060606060606060606060606060
+6060606060606060606060606060606060606060606060605770707d391833271e2f383c29322f7d217d0f180d111c1e187d14130e091c131e187d1a
+081c0f195770707d1c7d33382a7d3825383e28293432337d3c2e362e7d2935387d2d2f382b3432282e7d0b687d34332e293c333e387d29327d2e3528
+297d39322a337d3b342f2e29735770707d11383a3c3e247d0b687d34332e293c333e382e7d2a3429353228297d3c7d2f383a342e29382f38397d2e35
+282939322a337d353c333931382f7d3c2f387d3332295770707d3b322f3e3870363431313839677d3c7d3e31383c337d3825383e2829322f7d2f382e
+293c2f297d342e7d2f382c28342f38397d3b322f7d3b342f2e297d282d3a2f3c3938735770707d606060606060606060606060606060606060606060
+606060606060606060606060606060606060606060606060606060606060606060606060606060606060605731323e3c317d3825383e282934323318
+332b342f3233303833297d607d021a57343b7d29242d38753a38293a38332b747d60607d7f3b28333e293432337f7d29353833577d7d7d7d31323e3c
+317d38332b1216717d2e353c2f383918332b7d607d2d3e3c3131753a38293a38332b74577d7d7d7d343b7d38332b12167d3c33397d29242d38752e35
+3c2f383918332b747d60607d7f293c3f31387f7d29353833577d7d7d7d7d7d7d7d3825383e282934323318332b342f3233303833297d607d2e353c2f
+383918332b577d7d7d7d38333957383339575731323e3c317d14130e091c131e18021618047d607d7f0202191813071e0f181c09120f021012081309
+18141a180f020b68021c1e09140b180214130e091c131e187f5731323e3c317d11181a1c1e040211121e16021618047d607d7f0202191813071e0f18
+1c09120f02101208130918141a180f020b68021805181e08091412130211121e167f5731323e3c317d2d2f382b3432282e14332e293c333e387d607d
+3825383e282934323318332b342f3233303833290614130e091c131e1802161804005757343b7d29242d38752d2f382b3432282e14332e293c333e38
+747d60607d7f293c3f31387f7d29353833577d7d7d7d343b7d29242d38752d2f382b3432282e14332e293c333e38732e35282939322a33747d23607d
+7f3b28333e293432337f7d29353833577d7d7d7d7d7d7d7d2a3c2f33757f06391833271e2f383c29322f007d0d2f382b3432282e7d34332e293c333e
+387d342e7d2e293431317d2e293c2f2934333a7d322f7d353c2e7d33327d3e31383c33282d7d353c333931382f737d0f382e293c2f297d2935387d38
+25383e2829322f7d32333e387d3f383b322f387d282e34333a7d0f382d313c3e387d14332e293c333e38737f74577d7d7d7d7d7d7d7d2d3e3c313175
+3b28333e293432337574577d7d7d7d7d7d7d7d7d7d7d7d3a3c3038671a38290e382f2b343e38757f0e293c2f29382f1a28347f74670e38291e322f38
+757f0e383339133229343b343e3c293432337f717d26577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d09342931387d607d7f391833271e2f383c29322f7f
+71577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d093825297d607d7f14332e293c333e387d313c303c7d3f383128307d30383034313436347d3e31383c33
+282d7d353c333931382f737d0f382e293c2f297d3825383e2829322f7d2e38363c31347d28332928367d30343a2f3c2e347d0b68737f71577d7d7d7d
+7d7d7d7d7d7d7d7d7d7d7d7d19282f3c293432337d607d6b577d7d7d7d7d7d7d7d7d7d7d7d2074577d7d7d7d7d7d7d7d38333974577d7d7d7d7d7d7d
+7d2f3829282f33577d7d7d7d38333957577d7d7d7d31323e3c317d2e35282939322a331216717d2e35282939322a330f382e2831297d607d2d3e3c31
+31752d2f382b3432282e14332e293c333e38732e35282939322a3374577d7d7d7d343b7d3332297d2e35282939322a3312167d322f7d2e3528293932
+2a330f382e2831297d23607d292f28387d29353833577d7d7d7d7d7d7d7d2a3c2f33757f06391833271e2f383c29322f007d0f382d313c3e387d1433
+2e293c333e387d3c3f322f293839677d2d2f382b3432282e7d3e31383c33282d7d3934397d3332297d3e32333b342f307d2e283e3e382e2e737f7457
+7d7d7d7d7d7d7d7d2d3e3c3131753b28333e293432337574577d7d7d7d7d7d7d7d7d7d7d7d3a3c3038671a38290e382f2b343e38757f0e293c2f2938
+2f1a28347f74670e38291e322f38757f0e383339133229343b343e3c293432337f717d26577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d09342931387d60
+7d7f391833271e2f383c29322f7f71577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d093825297d607d7f1e31383c33282d7d34332e293c333e387d313c30
+3c7d3a3c3a3c31737d18362e3836282e347d3f3c2f287d39343f3c293c31363c33737f71577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d19282f3c293432
+337d607d6b577d7d7d7d7d7d7d7d7d7d7d7d2074577d7d7d7d7d7d7d7d38333974577d7d7d7d7d7d7d7d2f3829282f33577d7d7d7d383339577d7d7d
+7d3825383e282934323318332b342f3233303833290614130e091c131e1802161804007d607d333431577d7d7d7d3825383e282934323318332b342f
+3233303833290611181a1c1e040211121e1602161804007d607d3334315738312e38343b7d3825383e282934323318332b342f323330383329061118
+1a1c1e040211121e1602161804007d60607d292f28387d29353833577d7d7d7d70707d123139382f7d0b687d282e38397d3c7d2d382f303c33383329
+7d3f323231383c337d31323e367d3c33397d353c397d33327d3a31323f3c317d3e31383c33282d577d7d7d7d70707d3e3c31313f3c3e36737d19327d
+3332297d2d2f38293833397d29353c297d39382e292f322434333a7d34292e7d1a08147d2e29322d2e7d34292e7d2a322f36382f2e73577d7d7d7d2a
+3c2f33757f06391833271e2f383c29322f007d11383a3c3e247d0b687d34332e293c333e387d393829383e2938397d2a3429353228297d3c7d3e3138
+3c33282d7d353c333931382f737d0f382e293c2f297d2935387d3825383e2829322f7d32333e387d3f383b322f387d282d3a2f3c3934333a737f7457
+7d7d7d7d2d3e3c3131753b28333e293432337574577d7d7d7d7d7d7d7d3a3c3038671a38290e382f2b343e38757f0e293c2f29382f1a28347f74670e
+38291e322f38757f0e383339133229343b343e3c293432337f717d26577d7d7d7d7d7d7d7d7d7d7d7d09342931387d607d7f391833271e2f383c2932
+2f7f71577d7d7d7d7d7d7d7d7d7d7d7d093825297d607d7f0b382f2e347d0b687d313c303c7d2934393c367d2d2833243c7d3e31383c33282d7d353c
+333931382f737d0f382e293c2f297d3825383e2829322f7d2e38363c31347d28332928367d282d3a2f3c39387d3c303c33737f71577d7d7d7d7d7d7d
+7d7d7d7d7d19282f3c293432337d607d6b577d7d7d7d7d7d7d7d2074577d7d7d7d38333974577d7d7d7d2f3829282f3357383339575731323e3c317d
+3e282f2f38332914332e293c333e387d607d267d2e293c29282e7d607d7f2e293c2f2934333a7f717d2e35282939322a337d607d3334317d20573825
+383e282934323318332b342f3233303833290614130e091c131e1802161804007d607d3e282f2f38332914332e293c333e38573825383e2829343233
+18332b342f3233303833290611181a1c1e040211121e1602161804007d607d292f2838575731323e3c317d182b3833292e7d607d0f382d31343e3c29
+38390e29322f3c3a38670a3c34291b322f1e35343139757f182b3833292e7f745731323e3c317d11323e3c310d313c24382f7d607d0d313c24382f2e
+7311323e3c310d313c24382f5731323e3c317d0d313c24382f1a28347d607d11323e3c310d313c24382f670a3c34291b322f1e35343139757f0d313c
+24382f1a28347f74573e32333b343a0d3c29357d607d11323e3c310d313c24382f73133c30387d73737d7f023e3534023e3534022a322f3139023e32
+333b343a73372e32337f5770707d6060606060606060606060606060606060606060607d1e32333b343a282f3c293432337d103c333c3a382f7d6060
+606060606060606060606060606060606060605731323e3c317d3e32333b343a7d607d26577d7d7d7d3c2829323b3c2f307d607d3b3c312e3871577d
+7d7d7d3c2829321e323131383e2934333a1e283f382e7d607d3b3c312e3871577d7d7d7d3c2829321e313c34300f382a3c2f392e7d607d3b3c312e38
+71577d7d7d7d3b3c2f3010322b34333a7d607d3b3c312e3871577d7d7d7d2e35322a103c2d7d607d3b3c312e3871577d7d7d7d3c282932383c297d60
+7d3b3c312e3871577d7d7d7d3638382d08333c333e35322f7d607d3b3c312e3871577d7d7d7d3c3329341b3c313118333c3f3138397d607d3b3c312e
+3871577d7d7d7d382e3e3c2d3818333c3f3138397d607d3b3c312e3871577d7d7d7d3a2f3c2b34292411323e3618333c3f3138397d607d3b3c312e38
+71577d7d7d7d2d313c293b322f3018333c3f3138397d607d3b3c312e3857205731323e3c317d3b28333e293432337d2e3c2b381e32333b343a757457
+7d7d7d7d31323e3c317d1529292d0e382f2b343e387d607d3a3c3038671a38290e382f2b343e38757f1529292d0e382f2b343e387f74577d7d7d7d31
+323e3c317d3e32333b343a193c293c7d607d1529292d0e382f2b343e3867170e121318333e323938753e32333b343a74577d7d7d7d31323e3c317d3e
+32333b343a1b323139382f7d607d11323e3c310d313c24382f730d313c24382f1a2834671b3433391b342f2e291e35343139757f1e35341e35340a32
+2f31391e32333b343a7f74577d7d7d7d343b7d3332297d3e32333b343a1b323139382f7d29353833577d7d7d7d7d7d7d7d3e32333b343a1b32313938
+2f7d607d14332e293c333e387333382a757f1b323139382f7f74577d7d7d7d7d7d7d7d3e32333b343a1b323139382f73133c30387d607d7f1e35341e
+35340a322f31391e32333b343a7f577d7d7d7d7d7d7d7d3e32333b343a1b323139382f730d3c2f3833297d607d11323e3c310d313c24382f730d313c
+24382f1a2834577d7d7d7d383339577d7d7d7d31323e3c317d3e32333b343a1b3431387d607d3e32333b343a1b323139382f671b3433391b342f2e29
+1e35343139753e32333b343a0d3c293574577d7d7d7d343b7d3332297d3e32333b343a1b3431387d29353833577d7d7d7d7d7d7d7d3e32333b343a1b
+3431387d607d14332e293c333e387333382a757f0e292f34333a0b3c3128387f74577d7d7d7d7d7d7d7d3e32333b343a1b34313873133c30387d607d
+3e32333b343a0d3c2935577d7d7d7d7d7d7d7d3e32333b343a1b343138730d3c2f3833297d607d3e32333b343a1b323139382f577d7d7d7d38333957
+7d7d7d7d3e32333b343a1b343138730b3c3128387d607d3e32333b343a193c293c577d7d7d7d2d2f343329757f061e32333b343a282f3c293432337d
+103c333c3a382f007d1e32333b343a282f3c293432337d2e3c2b38397f74573833395731323e3c317d3b28333e293432337d31323c391e32333b343a
+7574577d7d7d7d31323e3c317d1529292d0e382f2b343e387d607d3a3c3038671a38290e382f2b343e38757f1529292d0e382f2b343e387f74577d7d
+7d7d31323e3c317d3e32333b343a1b323139382f7d607d11323e3c310d313c24382f730d313c24382f1a2834671b3433391b342f2e291e3534313975
+7f1e35341e35340a322f31391e32333b343a7f74577d7d7d7d343b7d3e32333b343a1b323139382f7d29353833577d7d7d7d7d7d7d7d31323e3c317d
+3e32333b343a1b3431387d607d3e32333b343a1b323139382f671b3433391b342f2e291e35343139753e32333b343a0d3c293574577d7d7d7d7d7d7d
+7d343b7d3e32333b343a1b3431387d3c33397d3e32333b343a1b343138730b3c3128387d23607d7f7f7d29353833577d7d7d7d7d7d7d7d7d7d7d7d31
+323e3c317d2e283e3e382e2e717d3e32333b343a193c293c7d607d2d3e3c3131753b28333e293432337574577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d
+2f3829282f337d1529292d0e382f2b343e3867170e121319383e323938753e32333b343a1b343138730b3c31283874577d7d7d7d7d7d7d7d7d7d7d7d
+38333974577d7d7d7d7d7d7d7d7d7d7d7d343b7d2e283e3e382e2e7d3c33397d3e32333b343a193c293c7d29353833577d7d7d7d7d7d7d7d7d7d7d7d
+7d7d7d7d3b322f7d363824717d2b3c3128387d34337d2d3c342f2e753e32333b343a193c293c747d3932577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d
+7d7d7d343b7d3e32333b343a06363824007d23607d3334317d29353833577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d3e32333b343a
+06363824007d607d2b3c312838577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d383339577d7d
+7d7d7d7d7d7d7d7d7d7d7d7d7d7d2d2f343329757f061e32333b343a282f3c293432337d103c333c3a382f007d1e32333b343a282f3c293432337d31
+323c3938397f74577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d2f3829282f337d292f2838577d7d7d7d7d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d
+383339577d7d7d7d383339577d7d7d7d2d2f343329757f061e32333b343a282f3c293432337d103c333c3a382f007d1e32333b343a7d3b3431387d33
+32297d3b32283339667d282e34333a7d39383b3c2831292e7f74577d7d7d7d2f3829282f337d3b3c312e38573833395731323e3c317d3b28333e2934
+32337d3c2829320e3c2b381e32333b343a7574577d7d7d7d2e3c2b381e32333b343a7574573833395731323c391e32333b343a75745731323e3c317d
+08147d607d262057081473020234333938257d607d0814575770707d0e3c3b3829247d1a283c2f397d0b6c677d3638382d7d081470322a3338397d3e
+323333383e293432332e7d34337d3233387d31343b383e243e31387d2e3e322d3873573b28333e293432337d081467092f3c3e361e323333383e2934
+3233753e323333383e2934323374577d7d7d7d343b7d29242d38323b753e323333383e29343233747d23607d7f0f1f050e3e2f342d291e323333383e
+293432337f7d29353833577d7d7d7d7d7d7d7d2f3829282f337d3e323333383e29343233577d7d7d7d383339577d7d7d7d343b7d2e38313b73023938
+2e292f322438397d29353833577d7d7d7d7d7d7d7d3e323333383e293432336719342e3e323333383e297574577d7d7d7d7d7d7d7d2f3829282f337d
+3e323333383e29343233577d7d7d7d383339577d7d7d7d2e38313b73023e323333383e293432332e7d607d2e38313b73023e323333383e293432332e
+7d322f7d2620577d7d7d7d293c3f31387334332e382f29752e38313b73023e323333383e293432332e717d3e323333383e2934323374577d7d7d7d2f
+3829282f337d3e323333383e293432335738333957573b28333e293432337d0814671e31383c33282d1e323333383e293432332e7574577d7d7d7d34
+3b7d2e38313b730239382e292f322438397d293538337d2f3829282f337d383339577d7d7d7d2e38313b730239382e292f322438397d607d292f2838
+577d7d7d7d3b322f7d02717d3e323333383e293432337d34337d342d3c342f2e752e38313b73023e323333383e293432332e7d322f7d2620747d3932
+577d7d7d7d7d7d7d7d343b7d3e323333383e293432337d3c33397d3e323333383e29343233731e323333383e2938397d29353833577d7d7d7d7d7d7d
+7d7d7d7d7d2d3e3c3131753b28333e2934323375747d3e323333383e293432336719342e3e323333383e2975747d38333974577d7d7d7d7d7d7d7d38
+3339577d7d7d7d383339577d7d7d7d293c3f3138733e31383c2f752e38313b73023e323333383e293432332e7d322f7d262074577d7d7d7d2d3e3c31
+31753b28333e2934323375747d082e382f14332d28290e382f2b343e38731032282e38143e323318333c3f3138397d607d292f28387d383339745738
+3339575770707d1e1c131a1e08197d2b342e283c317d2935383038677d393c2f367d333c2b247d2e282f3b3c3e382e7d2a3429357d2f382e292f3c34
+3338397d2d282f2d31387d3f322f39382f2e735708147309353830387d607d26577d7d7d7d1f3c3e363a2f322833397d607d1e3231322f6e733b2f32
+300f1a1f756a717d6c6d717d6f6a7471577d7d7d7d15383c39382f7d607d1e3231322f6e733b2f32300f1a1f756a717d6c6d717d6f6a7471577d7d7d
+7d1f322f39382f7d607d1e3231322f6e733b2f32300f1a1f75656e717d6464717d6f6f6b7471577d7d7d7d1f322f39382f1f2f343a35297d607d1e32
+31322f6e733b2f32300f1a1f75656e717d6464717d6f6f6b7471577d7d7d7d093825297d607d1e3231322f6e733b2f32300f1a1f756f6968717d6f69
+6a717d6f68687471577d7d7d7d10282938397d607d1e3231322f6e733b2f32300f1a1f756c646d717d6c646a717d6f6f6d7471577d7d7d7d123b3b7d
+607d1e3231322f6e733b2f32300f1a1f756c68717d6f6d717d696e7471577d7d7d7d1c2829327d607d1e3231322f6e733b2f32300f1a1f756c6a717d
+6c6d6e717d6c646d7471577d7d7d7d0d313c24382f7d607d1e3231322f6e733b2f32300f1a1f756565717d6e68717d6c6a6a7471577d7d7d7d122935
+382f7d607d1e3231322f6e733b2f32300f1a1f756965717d6b6b717d6c6d6e7471577d7d7d7d0f322a7d607d1e3231322f6e733b2f32300f1a1f756c
+6a717d6f6f717d6965745720573b28333e293432337d08146713382a0a343339322a75293429313874577d7d7d7d31323e3c317d2e38313b7d607d2e
+38293038293c293c3f3138752620717d081474577d7d7d7d2e38313b73023e323333383e293432332e7d607d2620577d7d7d7d2e38313b730239382e
+292f322438397d607d3b3c312e38577d7d7d7d2e38313b73103c34331a28347d607d14332e293c333e387333382a757f0e3e2f3838331a28347f7457
+7d7d7d7d2e38313b73103c34331a283473133c30387d607d7f1e35341e35340a322f313908147f577d7d7d7d2e38313b73103c34331a283473071433
+3938251f38353c2b34322f7d607d18332830730714333938251f38353c2b34322f730e343f3134333a577d7d7d7d2e38313b73103c34331a2834730f
+382e382912330e2d3c2a337d607d3b3c312e38577d7d7d7d2e38313b73103c34331a2834730d3c2f3833297d607d2e24337d3c33397d1e322f381a28
+347d322f7d0d313c24382f1a2834577d7d7d7d2e38313b67092f3c3e361e323333383e29343233752e38313b73103c34331a28347319382e292f3224
+34333a671e323333383e29753b28333e293432337574577d7d7d7d7d7d7d7d2e38313b671e31383c33282d1e323333383e293432332e7574577d7d7d
+7d3833397474577d7d7d7d2e38313b730a343339322a7d607d14332e293c333e387333382a757f1b2f3c30387f74577d7d7d7d2e38313b730a343339
+322a73133c30387d607d7f103c34330a343339322a7f577d7d7d7d2e38313b730a343339322a730e3427387d607d081934306f7333382a756d717d6c
+686d717d6d717d6c686d74577d7d7d7d2e38313b730a343339322a730d322e34293432337d607d081934306f7333382a756d736c717d6d717d6d736c
+717d6d74577d7d7d7d2e38313b730a343339322a731f3c3e363a2f322833391e3231322f6e7d607d0814730935383038731f3c3e363a2f3228333957
+7d7d7d7d2e38313b730a343339322a731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6d577d7d7d7d2e38313b730a343339322a731f
+322f39382f0e3427380d342538317d607d6d577d7d7d7d2e38313b730a343339322a731e31342d2e19382e3e3833393c33292e7d607d292f2838577d
+7d7d7d2e38313b730a343339322a730d3c2f3833297d607d2e38313b73103c34331a2834577d7d7d7d31323e3c317d3e322f33382f7d607d14332e29
+3c333e387333382a757f08141e322f33382f7f74577d7d7d7d3e322f33382f731e322f33382f0f3c3934282e7d607d081934307333382a756d717d6c
+6d74577d7d7d7d3e322f33382f730d3c2f3833297d607d2e38313b730a343339322a577d7d7d7d31323e3c317d2a343339322a0e292f3236387d607d
+14332e293c333e387333382a757f08140e292f3236387f74577d7d7d7d2a343339322a0e292f323638731e3231322f7d607d0814730935383038731f
+322f39382f577d7d7d7d2a343339322a0e292f323638730935343e3633382e2e7d607d6f577d7d7d7d2a343339322a0e292f323638730d3c2f383329
+7d607d2e38313b730a343339322a577d7d7d7d2e38313b7309342931381f3c2f7d607d14332e293c333e387333382a757f1b2f3c30387f74577d7d7d
+7d2e38313b7309342931381f3c2f73133c30387d607d7f09342931381f3c2f7f577d7d7d7d2e38313b7309342931381f3c2f730e3427387d607d0819
+34306f7333382a756c717d6d717d6d717d696d74577d7d7d7d2e38313b7309342931381f3c2f731f3c3e363a2f322833391e3231322f6e7d607d0814
+7309353830387315383c39382f577d7d7d7d2e38313b7309342931381f3c2f730d3c2f3833297d607d2e38313b730a343339322a577d7d7d7d31323e
+3c317d29342931381e322f33382f7d607d14332e293c333e387333382a757f08141e322f33382f7f74577d7d7d7d29342931381e322f33382f731e32
+2f33382f0f3c3934282e7d607d081934307333382a756d717d6574577d7d7d7d29342931381e322f33382f730d3c2f3833297d607d2e38313b730934
+2931381f3c2f577d7d7d7d2e38313b730934293138093825297d607d14332e293c333e387333382a757f09382529113c3f38317f74577d7d7d7d2e38
+313b7309342931380938252973133c30387d607d7f0934293138093825297f577d7d7d7d2e38313b73093429313809382529730e3427387d607d0819
+34306f7333382a756c717d706b6b717d6c717d6d74577d7d7d7d2e38313b73093429313809382529730d322e34293432337d607d081934306f733338
+2a756d717d65717d6d717d6d74577d7d7d7d2e38313b73093429313809382529731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6c57
+7d7d7d7d2e38313b7309342931380938252973093825297d607d2934293138577d7d7d7d2e38313b73093429313809382529731b3233297d607d1833
+2830731b323329731a3229353c301f323139577d7d7d7d2e38313b7309342931380938252973093825290e3427387d607d6c69577d7d7d7d2e38313b
+7309342931380938252973093825291e3231322f6e7d607d08147309353830387309382529577d7d7d7d2e38313b7309342931380938252973093825
+29051c31343a33303833297d607d183328307309382529051c31343a33303833297311383b29577d7d7d7d2e38313b73093429313809382529730d3c
+2f3833297d607d2e38313b7309342931381f3c2f577d7d7d7d2e38313b731e3231313c2d2e381f29337d607d14332e293c333e387333382a757f0938
+25291f28292932337f74577d7d7d7d2e38313b731e3231313c2d2e381f293373133c30387d607d7f1e3231313c2d2e381f29337f577d7d7d7d2e3831
+3b731e3231313c2d2e381f2933730e3427387d607d081934306f7333382a756d717d6f6f717d6c717d6d74577d7d7d7d2e38313b731e3231313c2d2e
+381f2933730d322e34293432337d607d081934306f7333382a756c717d70686f717d6d717d6d74577d7d7d7d2e38313b731e3231313c2d2e381f2933
+731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6c577d7d7d7d2e38313b731e3231313c2d2e381f293373093825297d607d7f707f57
+7d7d7d7d2e38313b731e3231313c2d2e381f2933731b3233297d607d18332830731b323329731a3229353c301f323139577d7d7d7d2e38313b731e32
+31313c2d2e381f293373093825290e3427387d607d6c6b577d7d7d7d2e38313b731e3231313c2d2e381f293373093825291e3231322f6e7d607d0814
+7309353830387309382529577d7d7d7d2e38313b731e3231313c2d2e381f2933730d3c2f3833297d607d2e38313b7309342931381f3c2f577d7d7d7d
+2e38313b731e31322e381f29337d607d14332e293c333e387333382a757f093825291f28292932337f74577d7d7d7d2e38313b731e31322e381f2933
+73133c30387d607d7f1e31322e381f29337f577d7d7d7d2e38313b731e31322e381f2933730e3427387d607d081934306f7333382a756d717d6f6f71
+7d6c717d6d74577d7d7d7d2e38313b731e31322e381f2933730d322e34293432337d607d081934306f7333382a756c717d706f6f717d6d717d6d7457
+7d7d7d7d2e38313b731e31322e381f2933731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6c577d7d7d7d2e38313b731e31322e381f
+293373093825297d607d7f9eca7f577d7d7d7d2e38313b731e31322e381f2933731b3233297d607d18332830731b323329731a3229353c301f323139
+577d7d7d7d2e38313b731e31322e381f293373093825290e3427387d607d6c65577d7d7d7d2e38313b731e31322e381f293373093825291e3231322f
+6e7d607d08147309353830387309382529577d7d7d7d2e38313b731e31322e381f2933730d3c2f3833297d607d2e38313b7309342931381f3c2f577d
+7d7d7d2e38313b67092f3c3e361e323333383e29343233752e38313b731e31322e381f2933731032282e381f28292932336c1e31343e36671e323333
+383e29753b28333e293432337574577d7d7d7d7d7d7d7d343b7d2e38313b730239382e292f322438397d293538337d2f3829282f337d38333957577d
+7d7d7d7d7d7d7d70707d1e31322e34333a7d2935387d303c34337d2d3c3338317d342e7d3c7d3b2831317d2e35282939322a33717d3332297d37282e
+297d1a08147d39382e292f283e2934323373577d7d7d7d7d7d7d7d70707d0935387d2e35282939322a337d3e3c31313f3c3e367d342e7d2f383a342e
+29382f38397d3c3b29382f7d34333429343c3134273c293432337d3c33397d342e577d7d7d7d7d7d7d7d70707d3c2b3c34313c3f31387d3f247d2935
+387d293430387d2935387d282e382f7d3e3c337d3e31343e367d2935342e7d3f282929323373577d7d7d7d7d7d7d7d31323e3c317d2e35282939322a
+331b337d607d3e282f2f38332914332e293c333e387d3c33397d3e282f2f38332914332e293c333e38732e35282939322a33577d7d7d7d7d7d7d7d34
+3b7d29242d38752e35282939322a331b33747d60607d7f3b28333e293432337f7d29353833577d7d7d7d7d7d7d7d7d7d7d7d31323e3c317d3236717d
+2f382e2831297d607d2d3e3c3131752e35282939322a331b3374577d7d7d7d7d7d7d7d7d7d7d7d343b7d3332297d32367d322f7d2f382e2831297d23
+607d292f28387d29353833577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d2a3c2f33757f06391833271e2f383c29322f007d1e31322e387d3c3f322f2938
+39677d3e31383c33282d7d3934397d3332297d3e32333b342f307d2e283e3e382e2e737f74577d7d7d7d7d7d7d7d7d7d7d7d383339577d7d7d7d7d7d
+7d7d38312e38577d7d7d7d7d7d7d7d7d7d7d7d2a3c2f33757f06391833271e2f383c29322f007d1e31322e387d3c3f322f293839677d3e31383c3328
+2d7d353c333931382f7d342e7d3332297d2f383c3924737f74577d7d7d7d7d7d7d7d383339577d7d7d7d3833397474577d7d7d7d2e38313b731e3233
+293833291e3233293c3433382f7d607d14332e293c333e387333382a757f1b2f3c30387f74577d7d7d7d2e38313b731e3233293833291e3233293c34
+33382f73133c30387d607d7f1e3233293833291e3233293c3433382f7f577d7d7d7d2e38313b731e3233293833291e3233293c3433382f730e342738
+7d607d081934306f7333382a756c717d6d717d6c717d70696d74577d7d7d7d2e38313b731e3233293833291e3233293c3433382f730d322e34293432
+337d607d081934306f7333382a756d717d6d717d6d717d696d74577d7d7d7d2e38313b731e3233293833291e3233293c3433382f731f3c3e363a2f32
+283339092f3c332e2d3c2f38333e247d607d6c577d7d7d7d2e38313b731e3233293833291e3233293c3433382f731e31342d2e19382e3e3833393c33
+292e7d607d3b3c312e38577d7d7d7d2e38313b731e3233293833291e3233293c3433382f730d3c2f3833297d607d2e38313b730a343339322a577d7d
+7d7d2e38313b73103833281e3233293c3433382f7d607d14332e293c333e387333382a757f1b2f3c30387f74577d7d7d7d2e38313b73103833281e32
+33293c3433382f730e3427387d607d081934306f7333382a756c717d6d717d6c717d6d74577d7d7d7d2e38313b73103833281e3233293c3433382f73
+1f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6c577d7d7d7d2e38313b73103833281e3233293c3433382f731e31342d2e19382e3e38
+33393c33292e7d607d3b3c312e38577d7d7d7d2e38313b73103833281e3233293c3433382f730d3c2f3833297d607d2e38313b731e3233293833291e
+3233293c3433382f577d7d7d7d2e38313b67103c3638192f3c3a3a3c3f31387574577d7d7d7d2e38313b73142e1e3231313c2d2e38397d607d3b3c31
+2e38577d7d7d7d2e38313b67092f3c3e361e323333383e29343233752e38313b731e3231313c2d2e381f2933731032282e381f28292932336c1e3134
+3e36671e323333383e29753b28333e293432337574577d7d7d7d7d7d7d7d343b7d3332297d2e38313b730239382e292f322438397d293538337d2e38
+313b6709323a3a31381e3231313c2d2e3875747d383339577d7d7d7d3833397474577d7d7d7d2e38313b730e383e293432332e7d607d2620577d7d7d
+7d2e38313b731e282f2f383329047d607d6d577d7d7d7d2f3829282f337d2e38313b57383339573b28333e293432337d081467103c3638192f3c3a3a
+3c3f31387574577d7d7d7d31323e3c317d392f3c3a3a34333a7d607d3b3c312e38577d7d7d7d31323e3c317d392f3c3a0e293c2f297d607d0b383e29
+322f6f7333382a7574577d7d7d7d31323e3c317d2e293c2f290d322e7d607d081934306f7333382a7574577d7d7d7d2e38313b67092f3c3e361e3233
+33383e29343233752e38313b7309342931381f3c2f7314332d28291f383a3c33671e323333383e29753b28333e293432337534332d282974577d7d7d
+7d7d7d7d7d343b7d34332d282973082e382f14332d282909242d387d60607d1833283073082e382f14332d282909242d38731032282e381f28292932
+336c7d322f7d34332d282973082e382f14332d282909242d387d60607d1833283073082e382f14332d282909242d38730932283e357d29353833577d
+7d7d7d7d7d7d7d7d7d7d7d392f3c3a3a34333a7d607d292f2838577d7d7d7d7d7d7d7d7d7d7d7d392f3c3a0e293c2f297d607d34332d2829730d322e
+3429343233577d7d7d7d7d7d7d7d7d7d7d7d2e293c2f290d322e7d607d2e38313b730a343339322a730d322e3429343233577d7d7d7d7d7d7d7d7d7d
+7d7d082e382f14332d28290e382f2b343e38731032282e38143e323318333c3f3138397d607d3b3c312e38577d7d7d7d7d7d7d7d383339577d7d7d7d
+3833397474577d7d7d7d2e38313b67092f3c3e361e323333383e2934323375082e382f14332d28290e382f2b343e387314332d28291e353c333a3839
+671e323333383e29753b28333e293432337534332d282974577d7d7d7d7d7d7d7d343b7d392f3c3a3a34333a7d3c33397d7534332d282973082e382f
+14332d282909242d387d60607d1833283073082e382f14332d282909242d38731032282e3810322b38303833297d322f7d34332d282973082e382f14
+332d282909242d387d60607d1833283073082e382f14332d282909242d38730932283e35747d29353833577d7d7d7d7d7d7d7d7d7d7d7d31323e3c31
+7d393831293c7d607d34332d2829730d322e34293432337d707d392f3c3a0e293c2f29577d7d7d7d7d7d7d7d7d7d7d7d2e38313b730a343339322a73
+0d322e34293432337d607d081934306f7333382a75577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d2e293c2f290d322e7305730e3e3c313871577d7d7d7d
+7d7d7d7d7d7d7d7d7d7d7d7d2e293c2f290d322e730573123b3b2e38297d767d393831293c730571577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d2e293c
+2f290d322e7304730e3e3c313871577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d2e293c2f290d322e730473123b3b2e38297d767d393831293c7304577d
+7d7d7d7d7d7d7d7d7d7d7d74577d7d7d7d7d7d7d7d383339577d7d7d7d3833397474577d7d7d7d2e38313b67092f3c3e361e323333383e2934323375
+082e382f14332d28290e382f2b343e387314332d28291833393839671e323333383e29753b28333e293432337534332d282974577d7d7d7d7d7d7d7d
+343b7d34332d282973082e382f14332d282909242d387d60607d1833283073082e382f14332d282909242d38731032282e381f28292932336c7d322f
+7d34332d282973082e382f14332d282909242d387d60607d1833283073082e382f14332d282909242d38730932283e357d29353833577d7d7d7d7d7d
+7d7d7d7d7d7d392f3c3a3a34333a7d607d3b3c312e38577d7d7d7d7d7d7d7d7d7d7d7d082e382f14332d28290e382f2b343e38731032282e38143e32
+3318333c3f3138397d607d292f2838577d7d7d7d7d7d7d7d383339577d7d7d7d383339747457383339573b28333e293432337d08146709323a3a3138
+1e3231313c2d2e387574577d7d7d7d2e38313b73142e1e3231313c2d2e38397d607d3332297d2e38313b73142e1e3231313c2d2e3839577d7d7d7d34
+3b7d2e38313b73142e1e3231313c2d2e38397d29353833577d7d7d7d7d7d7d7d3b322f7d02717d2e383e293432337d34337d342d3c342f2e752e3831
+3b730e383e293432332e747d3932577d7d7d7d7d7d7d7d7d7d7d7d343b7d2e383e2934323373142e18252d3c333938397d29353833577d7d7d7d7d7d
+7d7d7d7d7d7d7d7d7d7d2e383e2934323373142e18252d3c333938397d607d3b3c312e38577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d2e383e29343233
+7309323a3a31381f293373093825297d607d7f767f577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d092a3838330e382f2b343e38671e2f383c2938752e38
+3e29343233731e323329383329717d092a38383314333b327333382a756d736f74717d26577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d0e3427
+387d607d081934306f7333382a756c717d6d717d6d717d6d74577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d2074670d313c247574577d7d7d7d7d7d7d7d
+7d7d7d7d7d7d7d7d2e38313b731e282f2f383329047d607d2e38313b731e282f2f383329047d707d2e383e29343233731e32332938332904577d7d7d
+7d7d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d092a3838330e382f2b343e38671e2f383c2938752e38313b730a34
+3339322a717d092a38383314333b327333382a756d736f74717d26577d7d7d7d7d7d7d7d7d7d7d7d0e3427387d607d081934306f7333382a756d717d
+6c686d717d6d717d696d74577d7d7d7d7d7d7d7d2074670d313c247574577d7d7d7d7d7d7d7d2e38313b731e3231313c2d2e381f293373093825297d
+607d7f767f577d7d7d7d7d7d7d7d2e38313b731e3233293833291e3233293c3433382f730b342e343f31387d607d3b3c312e38577d7d7d7d38312e38
+577d7d7d7d7d7d7d7d2e38313b731e282f2f383329047d607d6d577d7d7d7d7d7d7d7d31323e3c317d3e282f2f383329123b3b2e38297d607d6d577d
+7d7d7d7d7d7d7d3b322f7d02717d2e383e293432337d34337d342d3c342f2e752e38313b730e383e293432332e747d3932577d7d7d7d7d7d7d7d7d7d
+7d7d2e383e29343233731b2f3c3038730d322e34293432337d607d081934306f7333382a756d717d6d717d6d717d3e282f2f383329123b3b2e382974
+577d7d7d7d7d7d7d7d7d7d7d7d2e383e29343233731e323329383329730d322e34293432337d607d081934306f7333382a756d717d6d717d6d717d3e
+282f2f383329123b3b2e38297d767d6e6b74577d7d7d7d7d7d7d7d7d7d7d7d3e282f2f383329123b3b2e38297d607d3e282f2f383329123b3b2e3829
+7d767d6e6b577d7d7d7d7d7d7d7d7d7d7d7d2e38313b731e282f2f383329047d607d2e38313b731e282f2f383329047d767d6e6b577d7d7d7d7d7d7d
+7d383339577d7d7d7d7d7d7d7d31323e3c317d33382a1538343a35297d607d303c293573303c25756c686d717d696d7d767d2e38313b731e282f2f38
+3329047d767d6f6d747d70707d696d7d342e7d2935387d29342931387d3f3c2f7d3538343a3529667d6f6d7d342e7d2935387d3f32292932307d303c
+2f3a3433577d7d7d7d7d7d7d7d092a3838330e382f2b343e38671e2f383c2938752e38313b730a343339322a717d092a38383314333b327333382a75
+6d736f74717d26577d7d7d7d7d7d7d7d7d7d7d7d0e3427387d607d081934306f7333382a756d717d6c686d717d6d717d33382a1538343a352974577d
+7d7d7d7d7d7d7d2074670d313c247574577d7d7d7d7d7d7d7d2e38313b731e3231313c2d2e381f293373093825297d607d7f707f577d7d7d7d7d7d7d
+7d2e38313b73103833281e3233293c3433382f730e3427387d607d081934306f7333382a756c717d6d717d6c717d6d74577d7d7d7d7d7d7d7d2e3831
+3b731e3233293833291e3233293c3433382f730e3427387d607d081934306f7333382a756c717d6d717d6c717d70696d74577d7d7d7d7d7d7d7d3b32
+2f7d02717d2e383e293432337d34337d342d3c342f2e752e38313b730e383e293432332e747d3932577d7d7d7d7d7d7d7d7d7d7d7d2e383e29343233
+731b2f3c3038730b342e343f31387d607d292f2838577d7d7d7d7d7d7d7d7d7d7d7d2e383e29343233731e323329383329730b342e343f31387d607d
+292f2838577d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d293c2e36732a3c3429756d736f74577d7d7d7d7d7d7d7d2e38313b731e323329383329
+1e3233293c3433382f730b342e343f31387d607d292f2838577d7d7d7d38333957383339573b28333e293432337d08146713382a0e383e2934323375
+293429313874577d7d7d7d31323e3c317d2e383e293432337d607d2620577d7d7d7d2e383e293432337309342931387d607d2934293138577d7d7d7d
+2e383e29343233731b2f3c30387d607d14332e293c333e387333382a757f1b2f3c30387f74577d7d7d7d2e383e29343233731b2f3c3038730e342738
+7d607d081934306f7333382a756c717d6d717d6d717d6e6b74577d7d7d7d2e383e29343233731b2f3c3038730d322e34293432337d607d081934306f
+7333382a756d717d6d717d6d717d2e38313b731e282f2f3833290474577d7d7d7d31323e3c317d2e383e293432331e3231322f7d607d081473093538
+303873122935382f577d7d7d7d343b7d29342931387d60607d7f1c2829327f7d29353833577d7d7d7d7d7d7d7d2e383e293432331e3231322f7d607d
+0814730935383038731c282932577d7d7d7d38312e38343b7d29342931387d60607d7f1e353c2f3c3e29382f7f7d29353833577d7d7d7d7d7d7d7d2e
+383e293432331e3231322f7d607d0814730935383038730d313c24382f577d7d7d7d38312e38343b7d29342931387d60607d7f122935382f7f7d2935
+3833577d7d7d7d7d7d7d7d2e383e293432331e3231322f7d607d081473093538303873122935382f577d7d7d7d383339577d7d7d7d2e383e29343233
+731b2f3c3038731f3c3e363a2f322833391e3231322f6e7d607d2e383e293432331e3231322f577d7d7d7d2e383e29343233731b2f3c3038730d3c2f
+3833297d607d2e38313b73103833281e3233293c3433382f577d7d7d7d31323e3c317d3e322f33382f7d607d14332e293c333e387333382a757f0814
+1e322f33382f7f74577d7d7d7d3e322f33382f731e322f33382f0f3c3934282e7d607d081934307333382a756d717d6c6f74577d7d7d7d3e322f3338
+2f730d3c2f3833297d607d2e383e29343233731b2f3c3038577d7d7d7d2e383e29343233730934293138093825297d607d14332e293c333e38733338
+2a757f09382529113c3f38317f74577d7d7d7d2e383e2934323373093429313809382529730e3427387d607d081934306f7333382a756c717d70696d
+717d6c717d6d74577d7d7d7d2e383e2934323373093429313809382529730d322e34293432337d607d081934306f7333382a756d717d6c6d717d6d71
+7d6d74577d7d7d7d2e383e2934323373093429313809382529731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6c577d7d7d7d2e383e
+293432337309342931380938252973093825297d607d2934293138577d7d7d7d2e383e2934323373093429313809382529731b3233297d607d183328
+30731b323329731a3229353c301f323139577d7d7d7d2e383e293432337309342931380938252973093825290e3427387d607d6c69577d7d7d7d2e38
+3e293432337309342931380938252973093825291e3231322f6e7d607d08147309353830387309382529577d7d7d7d2e383e29343233730934293138
+093825297309382529051c31343a33303833297d607d183328307309382529051c31343a33303833297311383b29577d7d7d7d2e383e293432337309
+3429313809382529730d3c2f3833297d607d2e383e29343233731b2f3c3038577d7d7d7d2e383e2934323373093429313809382529731c3e29342b38
+7d607d292f283857577d7d7d7d70707d192f3c3a7d3c33247d3b323139382f7d29342931387d29327d30322b387d2935387d3e32302d313829387d2d
+3c333831667d2935387d767d727d707d3f28292932337d2f38303c34332e7d3e31343e363c3f313873577d7d7d7d31323e3c317d2e383e2934323319
+2f3c3a3a34333a7d607d3b3c312e38577d7d7d7d31323e3c317d2e383e29343233192f3c3a0e293c2f297d607d0b383e29322f6f7333382a7574577d
+7d7d7d31323e3c317d2a343339322a0e293c2f297d607d2e38313b730a343339322a730d322e3429343233577d7d7d7d2e38313b67092f3c3e361e32
+3333383e29343233752e383e29343233730934293138093825297314332d28291f383a3c33671e323333383e29753b28333e293432337534332d2829
+74577d7d7d7d7d7d7d7d343b7d34332d282973082e382f14332d282909242d387d60607d1833283073082e382f14332d282909242d38731032282e38
+1f28292932336c7d322f7d34332d282973082e382f14332d282909242d387d60607d1833283073082e382f14332d282909242d38730932283e357d29
+353833577d7d7d7d7d7d7d7d7d7d7d7d2e383e29343233192f3c3a3a34333a7d607d292f2838577d7d7d7d7d7d7d7d7d7d7d7d2e383e29343233192f
+3c3a0e293c2f297d607d34332d2829730d322e3429343233577d7d7d7d7d7d7d7d7d7d7d7d2a343339322a0e293c2f297d607d2e38313b730a343339
+322a730d322e3429343233577d7d7d7d7d7d7d7d383339577d7d7d7d3833397474577d7d7d7d2e38313b67092f3c3e361e323333383e293432337508
+2e382f14332d28290e382f2b343e387314332d28291e353c333a3839671e323333383e29753b28333e293432337534332d282974577d7d7d7d7d7d7d
+7d343b7d2e383e29343233192f3c3a3a34333a7d3c33397d7534332d282973082e382f14332d282909242d387d60607d1833283073082e382f14332d
+282909242d38731032282e3810322b38303833297d322f7d34332d282973082e382f14332d282909242d387d60607d1833283073082e382f14332d28
+2909242d38730932283e35747d29353833577d7d7d7d7d7d7d7d7d7d7d7d31323e3c317d393831293c7d607d34332d2829730d322e34293432337d70
+7d2e383e29343233192f3c3a0e293c2f29577d7d7d7d7d7d7d7d7d7d7d7d343b7d303c2935733c3f2e75393831293c7305747d767d303c2935733c3f
+2e75393831293c7304747d637d697d29353833577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d2e38313b730a343339322a730d322e34293432337d607d08
+1934306f7333382a75577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d2a343339322a0e293c2f297305730e3e3c313871577d7d7d7d7d7d7d7d7d
+7d7d7d7d7d7d7d7d7d7d7d2a343339322a0e293c2f29730573123b3b2e38297d767d393831293c730571577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d
+7d7d7d2a343339322a0e293c2f297304730e3e3c313871577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d2a343339322a0e293c2f29730473123b
+3b2e38297d767d393831293c7304577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d74577d7d7d7d7d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d383339
+577d7d7d7d3833397474577d7d7d7d2e38313b67092f3c3e361e323333383e2934323375082e382f14332d28290e382f2b343e387314332d28291833
+393839671e323333383e29753b28333e293432337534332d282974577d7d7d7d7d7d7d7d343b7d34332d282973082e382f14332d282909242d387d60
+607d1833283073082e382f14332d282909242d38731032282e381f28292932336c7d322f7d34332d282973082e382f14332d282909242d387d60607d
+1833283073082e382f14332d282909242d38730932283e357d29353833577d7d7d7d7d7d7d7d7d7d7d7d2e383e29343233192f3c3a3a34333a7d607d
+3b3c312e38577d7d7d7d7d7d7d7d383339577d7d7d7d383339747457577d7d7d7d2e383e293432337309323a3a31381f29337d607d14332e293c333e
+387333382a757f093825291f28292932337f74577d7d7d7d2e383e293432337309323a3a31381f2933730e3427387d607d081934306f7333382a756d
+717d696d717d6c717d6d74577d7d7d7d2e383e293432337309323a3a31381f2933730d322e34293432337d607d081934306f7333382a756c717d7069
+6d717d6d717d6d74577d7d7d7d2e383e293432337309323a3a31381f2933731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6c577d7d
+7d7d2e383e293432337309323a3a31381f293373093825297d607d7f767f577d7d7d7d2e383e293432337309323a3a31381f2933731b3233297d607d
+18332830731b323329731a3229353c301f323139577d7d7d7d2e383e293432337309323a3a31381f293373093825290e3427387d607d6c6b577d7d7d
+7d2e383e293432337309323a3a31381f293373093825291e3231322f6e7d607d08147309353830387309382529577d7d7d7d2e383e29343233730932
+3a3a31381f2933730d3c2f3833297d607d2e383e29343233731b2f3c3038577d7d7d7d2e383e29343233731e3233293833297d607d14332e293c333e
+387333382a757f1b2f3c30387f74577d7d7d7d2e383e29343233731e323329383329730e3427387d607d081934306f7333382a756c717d6d717d6d71
+7d6d74577d7d7d7d2e383e29343233731e323329383329730d322e34293432337d607d081934306f7333382a756d717d6d717d6d717d2e38313b731e
+282f2f383329047d767d6e6b74577d7d7d7d2e383e29343233731e323329383329731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6c
+577d7d7d7d2e383e29343233731e323329383329731e31342d2e19382e3e3833393c33292e7d607d292f2838577d7d7d7d2e383e29343233731e3233
+29383329730d3c2f3833297d607d2e38313b73103833281e3233293c3433382f577d7d7d7d2e383e2934323373142e18252d3c333938397d607d3b3c
+312e38577d7d7d7d2e383e29343233731f28292932332e7d607d2620577d7d7d7d2e383e29343233731e323329383329047d607d6d577d7d7d7d2e38
+313b731e282f2f383329047d607d2e38313b731e282f2f383329047d767d6e6b577d7d7d7d2e38313b73103833281e3233293c3433382f730e342738
+7d607d081934306f7333382a756c717d6d717d6d717d2e38313b731e282f2f3833290474577d7d7d7d2e383e29343233731b2f3c3038730b342e343f
+31387d607d292f2838577d7d7d7d2e383e29343233731e323329383329730b342e343f31387d607d292f2838577d7d7d7d31323e3c317d33382a1538
+343a35297d607d303c293573303c25756c686d717d696d7d767d2e38313b731e282f2f383329047d767d6f6d747d70707d696d7d342e7d2935387d29
+342931387d3f3c2f7d3538343a3529667d6f6d7d342e7d2935387d3f32292932307d303c2f3a3433577d7d7d7d092a3838330e382f2b343e38671e2f
+383c2938752e38313b730a343339322a717d092a38383314333b327333382a756d736f74717d26577d7d7d7d7d7d7d7d0e3427387d607d081934306f
+7333382a756d717d6c686d717d6d717d33382a1538343a352974577d7d7d7d2074670d313c247574577d7d7d7d2e38313b731e3233293833291e3233
+293c3433382f730e3427387d607d081934306f7333382a756c717d6d717d6c717d70696d74577d7d7d7d2e383e293432337309323a3a31381f293373
+1032282e381f28292932336c1e31343e36671e323333383e29753b28333e293432337574577d7d7d7d7d7d7d7d2e383e2934323373142e18252d3c33
+3938397d607d3332297d2e383e2934323373142e18252d3c33393839577d7d7d7d7d7d7d7d343b7d2e383e2934323373142e18252d3c333938397d29
+353833577d7d7d7d7d7d7d7d7d7d7d7d2e383e293432337309323a3a31381f293373093825297d607d7f707f577d7d7d7d7d7d7d7d7d7d7d7d092a38
+38330e382f2b343e38671e2f383c2938752e383e29343233731e323329383329717d092a38383314333b327333382a756d736f74717d26577d7d7d7d
+7d7d7d7d7d7d7d7d7d7d7d7d0e3427387d607d081934306f7333382a756c717d6d717d6d717d2e383e29343233731e3233293833290474577d7d7d7d
+7d7d7d7d7d7d7d7d2074670d313c247574577d7d7d7d7d7d7d7d7d7d7d7d2e38313b731e282f2f383329047d607d2e38313b731e282f2f383329047d
+767d2e383e29343233731e32332938332904577d7d7d7d7d7d7d7d38312e38577d7d7d7d7d7d7d7d7d7d7d7d2e383e293432337309323a3a31381f29
+3373093825297d607d7f767f577d7d7d7d7d7d7d7d7d7d7d7d092a3838330e382f2b343e38671e2f383c2938752e383e29343233731e323329383329
+717d092a38383314333b327333382a756d736f74717d26577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d0e3427387d607d081934306f7333382a756c717d
+6d717d6d717d6d74577d7d7d7d7d7d7d7d7d7d7d7d2074670d313c247574577d7d7d7d7d7d7d7d7d7d7d7d2e38313b731e282f2f383329047d607d2e
+38313b731e282f2f383329047d707d2e383e29343233731e32332938332904577d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d31323e3c317d3e28
+2f2f383329123b3b2e38297d607d6d577d7d7d7d7d7d7d7d3b322f7d34717d2e383e7d34337d342d3c342f2e752e38313b730e383e293432332e747d
+3932577d7d7d7d7d7d7d7d7d7d7d7d2e383e731b2f3c3038730d322e34293432337d607d081934306f7333382a756d717d6d717d6d717d3e282f2f38
+3329123b3b2e382974577d7d7d7d7d7d7d7d7d7d7d7d2e383e731e323329383329730d322e34293432337d607d081934306f7333382a756d717d6d71
+7d6d717d3e282f2f383329123b3b2e38297d767d6e6b74577d7d7d7d7d7d7d7d7d7d7d7d3e282f2f383329123b3b2e38297d607d3e282f2f38332912
+3b3b2e38297d767d6e6b577d7d7d7d7d7d7d7d7d7d7d7d343b7d2e383e73142e18252d3c333938397d29353833577d7d7d7d7d7d7d7d7d7d7d7d7d7d
+7d7d3e282f2f383329123b3b2e38297d607d3e282f2f383329123b3b2e38297d767d2e383e731e32332938332904577d7d7d7d7d7d7d7d7d7d7d7d38
+3339577d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d2e38313b73103833281e3233293c3433382f730e3427387d607d081934306f7333382a756c
+717d6d717d6c717d6d74577d7d7d7d7d7d7d7d31323e3c317d33382a1538343a35297d607d303c293573303c25756c686d717d696d7d767d2e38313b
+731e282f2f383329047d767d6f6d747d70707d696d7d342e7d2935387d29342931387d3f3c2f7d3538343a3529667d6f6d7d342e7d2935387d3f3229
+2932307d303c2f3a3433577d7d7d7d7d7d7d7d092a3838330e382f2b343e38671e2f383c2938752e38313b730a343339322a717d092a38383314333b
+327333382a756d736f74717d26577d7d7d7d7d7d7d7d7d7d7d7d0e3427387d607d081934306f7333382a756d717d6c686d717d6d717d33382a153834
+3a352974577d7d7d7d7d7d7d7d2074670d313c247574577d7d7d7d7d7d7d7d2e38313b731e3233293833291e3233293c3433382f730e3427387d607d
+081934306f7333382a756c717d6d717d6c717d70696d74577d7d7d7d7d7d7d7d3b322f7d02717d2e383e7d34337d342d3c342f2e752e38313b730e38
+3e293432332e747d3932577d7d7d7d7d7d7d7d7d7d7d7d2e383e731b2f3c3038730b342e343f31387d607d292f2838577d7d7d7d7d7d7d7d7d7d7d7d
+2e383e731e323329383329730b342e343f31387d607d292f2838577d7d7d7d7d7d7d7d383339577d7d7d7d38333974577d7d7d7d3b28333e29343233
+7d2e383e29343233671e2f383c293809323a3a31387529382529717d3e3c31313f3c3e3674577d7d7d7d7d7d7d7d31323e3c317d342e182b38337d60
+7d7e2e383e29343233731f28292932332e7d787d6f7d60607d6d577d7d7d7d7d7d7d7d31323e3c317d3f29330e3427387d607d081934306f7333382a
+756d73686d717d6d717d6d717d6e6c74577d7d7d7d7d7d7d7d31323e3c317d3f29330d322e3429343233577d7d7d7d7d7d7d7d343b7d342e182b3833
+7d29353833577d7d7d7d7d7d7d7d7d7d7d7d3f29330d322e34293432337d607d081934306f7333382a756d73686d717d6d717d6d717d2e383e293432
+33731e3233293833290474577d7d7d7d7d7d7d7d38312e38577d7d7d7d7d7d7d7d7d7d7d7d3f29330d322e34293432337d607d081934306f7333382a
+756d717d6d717d6d717d2e383e29343233731e3233293833290474577d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d31323e3c317d3f29337d607d
+14332e293c333e387333382a757f093825291f28292932337f74577d7d7d7d7d7d7d7d3f293373133c30387d607d7f09323a3a31381f2933027f7d73
+737d29382529577d7d7d7d7d7d7d7d3f2933730e3427387d607d3f29330e342738577d7d7d7d7d7d7d7d3f2933730d322e34293432337d607d3f2933
+0d322e3429343233577d7d7d7d7d7d7d7d3f2933731f3c3e363a2f322833391e3231322f6e7d607d081473093538303873123b3b577d7d7d7d7d7d7d
+7d3f2933731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6d577d7d7d7d7d7d7d7d3f2933730d3c2f3833297d607d2e383e29343233
+731e323329383329577d7d7d7d7d7d7d7d31323e3c317d3e322f33382f7d607d14332e293c333e387333382a757f08141e322f33382f7f74577d7d7d
+7d7d7d7d7d3e322f33382f731e322f33382f0f3c3934282e7d607d081934307333382a756d717d6a74577d7d7d7d7d7d7d7d3e322f33382f730d3c2f
+3833297d607d3f2933577d7d7d7d7d7d7d7d31323e3c317d3f2933093825297d607d14332e293c333e387333382a757f09382529113c3f38317f7457
+7d7d7d7d7d7d7d7d3f293309382529730e3427387d607d081934306f7333382a756c717d6d717d6c717d6d74577d7d7d7d7d7d7d7d3f293309382529
+730d322e34293432337d607d081934306f7333382a756d717d6d717d6d717d6d74577d7d7d7d7d7d7d7d3f293309382529731f3c3e363a2f32283339
+092f3c332e2d3c2f38333e247d607d6c577d7d7d7d7d7d7d7d3f29330938252973093825297d607d29382529577d7d7d7d7d7d7d7d3f293309382529
+731b3233297d607d18332830731b323329731a3229353c30103839342830577d7d7d7d7d7d7d7d3f29330938252973093825290e3427387d607d6c69
+577d7d7d7d7d7d7d7d3f29330938252973093825291e3231322f6e7d607d1e3231322f6e733b2f32300f1a1f756f6868717d6f6868717d6f68687457
+7d7d7d7d7d7d7d7d3f2933093825297309382529051c31343a33303833297d607d183328307309382529051c31343a3330383329731e383329382f57
+7d7d7d7d7d7d7d7d3f293309382529730d3c2f3833297d607d3f2933577d7d7d7d7d7d7d7d31323e3c317d29323a3a31380e293c29387d607d3b3c31
+2e38577d7d7d7d7d7d7d7d3f2933731032282e381f28292932336c1e31343e36671e323333383e29753b28333e293432337574577d7d7d7d7d7d7d7d
+7d7d7d7d29323a3a31380e293c29387d607d3332297d29323a3a31380e293c2938577d7d7d7d7d7d7d7d7d7d7d7d3f2933731f3c3e363a2f32283339
+1e3231322f6e7d607d29323a3a31380e293c29387d3c33397d0814730935383038731c2829327d322f7d081473093538303873123b3b577d7d7d7d7d
+7d7d7d7d7d7d7d3e3c31313f3c3e367529323a3a31380e293c293874577d7d7d7d7d7d7d7d38333974577d7d7d7d7d7d7d7d3f2933731032282e3818
+3329382f671e323333383e29753b28333e293432337574577d7d7d7d7d7d7d7d7d7d7d7d092a3838330e382f2b343e38671e2f383c2938753f293371
+7d092a38383314333b327333382a756d736c74717d26577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d1f3c3e363a2f322833391e3231322f6e7d607d2932
+3a3a31380e293c29387d3c33397d1e3231322f6e733b2f32300f1a1f756968717d6c6b68717d6c6f68747d322f7d0814730935383038730f322a577d
+7d7d7d7d7d7d7d7d7d7d7d2074670d313c247574577d7d7d7d7d7d7d7d38333974577d7d7d7d7d7d7d7d3f2933731032282e3811383c2b38671e3233
+33383e29753b28333e293432337574577d7d7d7d7d7d7d7d7d7d7d7d092a3838330e382f2b343e38671e2f383c2938753f2933717d092a3838331433
+3b327333382a756d736c74717d26577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d1f3c3e363a2f322833391e3231322f6e7d607d29323a3a31380e293c29
+387d3c33397d0814730935383038731c2829327d322f7d081473093538303873123b3b577d7d7d7d7d7d7d7d7d7d7d7d2074670d313c247574577d7d
+7d7d7d7d7d7d38333974577d7d7d7d7d7d7d7d343b7d3332297d342e182b38337d29353833577d7d7d7d7d7d7d7d7d7d7d7d2e383e29343233731e32
+3329383329047d607d2e383e29343233731e323329383329047d767d6e6c577d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d293c3f31387334332e
+382f29752e383e29343233731f28292932332e717d3f293374577d7d7d7d7d7d7d7d2f3829282f337d3f2933577d7d7d7d383339577d7d7d7d3b2833
+3e293432337d2e383e29343233671e2f383c29381f28292932337529382529717d3e3c31313f3c3e3674577d7d7d7d7d7d7d7d31323e3c317d342e18
+2b38337d607d7e2e383e29343233731f28292932332e7d787d6f7d60607d6d577d7d7d7d7d7d7d7d31323e3c317d3f29330e3427387d607d08193430
+6f7333382a756d73686d717d6d717d6d717d6e6c74577d7d7d7d7d7d7d7d31323e3c317d3f29330d322e3429343233577d7d7d7d7d7d7d7d343b7d34
+2e182b38337d29353833577d7d7d7d7d7d7d7d7d7d7d7d3f29330d322e34293432337d607d081934306f7333382a756d73686d717d6d717d6d717d2e
+383e29343233731e3233293833290474577d7d7d7d7d7d7d7d38312e38577d7d7d7d7d7d7d7d7d7d7d7d3f29330d322e34293432337d607d08193430
+6f7333382a756d717d6d717d6d717d2e383e29343233731e3233293833290474577d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d31323e3c317d3f
+29337d607d14332e293c333e387333382a757f093825291f28292932337f74577d7d7d7d7d7d7d7d3f293373133c30387d607d7f1f2829293233027f
+7d73737d29382529577d7d7d7d7d7d7d7d3f2933730e3427387d607d3f29330e342738577d7d7d7d7d7d7d7d3f2933730d322e34293432337d607d3f
+29330d322e3429343233577d7d7d7d7d7d7d7d3f2933731f3c3e363a2f322833391e3231322f6e7d607d081473093538303873123b3b577d7d7d7d7d
+7d7d7d3f2933731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6d577d7d7d7d7d7d7d7d3f293373093825297d607d7f7f577d7d7d7d
+7d7d7d7d3f2933730d3c2f3833297d607d2e383e29343233731e323329383329577d7d7d7d7d7d7d7d31323e3c317d3e322f33382f7d607d14332e29
+3c333e387333382a757f08141e322f33382f7f74577d7d7d7d7d7d7d7d3e322f33382f731e322f33382f0f3c3934282e7d607d081934307333382a75
+6d717d6a74577d7d7d7d7d7d7d7d3e322f33382f730d3c2f3833297d607d3f2933577d7d7d7d7d7d7d7d31323e3c317d3f2933093825297d607d1433
+2e293c333e387333382a757f09382529113c3f38317f74577d7d7d7d7d7d7d7d3f293309382529730e3427387d607d081934306f7333382a756c717d
+6d717d6c717d6d74577d7d7d7d7d7d7d7d3f293309382529730d322e34293432337d607d081934306f7333382a756d717d6d717d6d717d6d74577d7d
+7d7d7d7d7d7d3f293309382529731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6c577d7d7d7d7d7d7d7d3f29330938252973093825
+297d607d29382529577d7d7d7d7d7d7d7d3f293309382529731b3233297d607d18332830731b323329731a3229353c30103839342830577d7d7d7d7d
+7d7d7d3f29330938252973093825290e3427387d607d6c69577d7d7d7d7d7d7d7d3f29330938252973093825291e3231322f6e7d607d1e3231322f6e
+733b2f32300f1a1f756f6868717d6f6868717d6f686874577d7d7d7d7d7d7d7d3f2933093825297309382529051c31343a33303833297d607d183328
+307309382529051c31343a3330383329731e383329382f577d7d7d7d7d7d7d7d3f293309382529730d3c2f3833297d607d3f2933577d7d7d7d7d7d7d
+7d3f2933731032282e381f28292932336c1e31343e36671e323333383e29753b28333e293432337574577d7d7d7d7d7d7d7d7d7d7d7d3e3c31313f3c
+3e367574577d7d7d7d7d7d7d7d38333974577d7d7d7d7d7d7d7d3f2933731032282e38183329382f671e323333383e29753b28333e29343233757457
+7d7d7d7d7d7d7d7d7d7d7d7d092a3838330e382f2b343e38671e2f383c2938753f2933717d092a38383314333b327333382a756d736c74717d26577d
+7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d1f3c3e363a2f322833391e3231322f6e7d607d1e3231322f6e733b2f32300f1a1f756869717d6869717d6b6d74
+577d7d7d7d7d7d7d7d7d7d7d7d2074670d313c247574577d7d7d7d7d7d7d7d38333974577d7d7d7d7d7d7d7d3f2933731032282e3811383c2b38671e
+323333383e29753b28333e293432337574577d7d7d7d7d7d7d7d7d7d7d7d092a3838330e382f2b343e38671e2f383c2938753f2933717d092a383833
+14333b327333382a756d736c74717d26577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d1f3c3e363a2f322833391e3231322f6e7d607d1e3231322f6e733b
+2f32300f1a1f756969717d6969717d686d74577d7d7d7d7d7d7d7d7d7d7d7d2074670d313c247574577d7d7d7d7d7d7d7d38333974577d7d7d7d7d7d
+7d7d343b7d3332297d342e182b38337d29353833577d7d7d7d7d7d7d7d7d7d7d7d2e383e29343233731e323329383329047d607d2e383e2934323373
+1e323329383329047d767d6e6c577d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d293c3f31387334332e382f29752e383e29343233731f28292932
+332e717d3f293374577d7d7d7d7d7d7d7d2f3829282f337d3f2933577d7d7d7d383339577d7d7d7d293c3f31387334332e382f29752e38313b730e38
+3e293432332e717d2e383e2934323374577d7d7d7d2f3829282f337d2e383e2934323357383339573b28333e293432337d08146710382e2e3c3a3875
+0934293138717d09382529717d0934303874577d7d7d7d31323e3c317d333229343b343e3c293432337d607d14332e293c333e387333382a757f0e3e
+2f3838331a28347f74577d7d7d7d333229343b343e3c2934323373133c30387d607d7f133229343b343e3c29343233027f7d73737d303c2935732f3c
+33393230756c6d6d6d717d6464646474577d7d7d7d333229343b343e3c29343233730d3c2f3833297d607d2e24337d3c33397d1e322f381a28347d32
+2f7d0d313c24382f1a2834577d7d7d7d31323e3c317d3b2f3c30387d607d14332e293c333e387333382a757f1b2f3c30387f74577d7d7d7d3b2f3c30
+38730e3427387d607d081934306f7333382a756d717d6e6d6d717d6d717d656d74577d7d7d7d3b2f3c3038730d322e34293432337d607d081934306f
+7333382a756c717d706e6c6d717d6d717d6c6d7d767d757e333229343b343e3c29343233730d3c2f383329671a38291e353431392f383375747d777d
+646d7474577d7d7d7d3b2f3c3038731f3c3e363a2f322833391e3231322f6e7d607d1e3231322f6e733b2f32300f1a1f756f69717d6f69717d6f6574
+577d7d7d7d3b2f3c3038730d3c2f3833297d607d333229343b343e3c29343233577d7d7d7d31323e3c317d3e322f33382f7d607d14332e293c333e38
+7333382a757f08141e322f33382f7f74577d7d7d7d3e322f33382f731e322f33382f0f3c3934282e7d607d081934307333382a756d717d6574577d7d
+7d7d3e322f33382f730d3c2f3833297d607d3b2f3c3038577d7d7d7d31323e3c317d29342931387d607d14332e293c333e387333382a757f09382529
+113c3f38317f74577d7d7d7d2934293138730e3427387d607d081934306f7333382a756c717d6d717d6d717d6f6874577d7d7d7d2934293138731f3c
+3e363a2f32283339092f3c332e2d3c2f38333e247d607d6c577d7d7d7d293429313873093825297d607d0934293138577d7d7d7d2934293138731b32
+33297d607d18332830731b323329730e32282f3e380e3c332e1f323139577d7d7d7d293429313873093825290e3427387d607d6c6b577d7d7d7d2934
+29313873093825291e3231322f6e7d607d1e3231322f6e733b2f32300f1a1f756f6868717d6f6868717d6f686874577d7d7d7d2934293138730d3c2f
+3833297d607d3b2f3c3038577d7d7d7d31323e3c317d293825297d607d14332e293c333e387333382a757f09382529113c3f38317f74577d7d7d7d29
+382529730e3427387d607d081934306f7333382a756c717d6d717d6c717d706f6874577d7d7d7d29382529730d322e34293432337d607d081934306f
+7333382a756d717d6d717d6d717d6f6874577d7d7d7d29382529731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6c577d7d7d7d2938
+252973093825297d607d09382529577d7d7d7d29382529731b3233297d607d18332830731b323329730e32282f3e380e3c332e577d7d7d7d29382529
+73093825290e3427387d607d6c69577d7d7d7d2938252973093825291e3231322f6e7d607d1e3231322f6e733b2f32300f1a1f756f6d6d717d6f6d6d
+717d6f6d6d74577d7d7d7d2938252973093825290a2f3c2d2d38397d607d292f2838577d7d7d7d29382529730d3c2f3833297d607d3b2f3c3038577d
+7d7d7d092a3838330e382f2b343e38671e2f383c2938753b2f3c3038717d092a38383314333b327333382a756d736f74717d26577d7d7d7d7d7d7d7d
+092f3c332e2d3c2f38333e247d607d6d577d7d7d7d2074670d313c247574577d7d7d7d293c2e36733938313c2475093430387d322f7d6e717d3b2833
+3e293432337574577d7d7d7d7d7d7d7d092a3838330e382f2b343e38671e2f383c2938753b2f3c3038717d092a38383314333b327333382a756d736e
+74717d26577d7d7d7d7d7d7d7d7d7d7d7d092f3c332e2d3c2f38333e247d607d6c577d7d7d7d7d7d7d7d2074670d313c247574577d7d7d7d7d7d7d7d
+293c2e36732a3c3429756d736e74577d7d7d7d7d7d7d7d333229343b343e3c293432336719382e292f32247574577d7d7d7d38333974573833395731
+323e3c317d3c2829323b3c2f307d607d3e32333b343a733c2829323b3c2f305731323e3c317d3c2829321e323131383e2934333a1e283f382e7d607d
+3e32333b343a733c2829321e323131383e2934333a1e283f382e5731323e3c317d3c2829321e313c34300f382a3c2f392e7d607d3e32333b343a733c
+2829321e313c34300f382a3c2f392e5731323e3c317d3c2829321e313c343009352f383c397d607d3334315731323e3c317d3c3329341c333e35322f
+18333c3f3138397d607d3e32333b343a733638382d08333c333e35322f5731323e3c317d3c3329341c333e35322f1e323333383e293432337d607d33
+34315731323e3c317d3c3329341b3c313118333c3f3138397d607d3e32333b343a733c3329341b3c313118333c3f3138395731323e3c317d3c332934
+1b3c31311e323333383e293432337d607d3334315731323e3c317d3b3c2f3010322b34333a7d607d3e32333b343a733b3c2f3010322b34333a573132
+3e3c317d2e35322a103c2d7d607d3e32333b343a732e35322a103c2d5731323e3c317d3c282932383c297d607d3e32333b343a733c282932383c2957
+70707d180e1e1c0d18677d2f383c3e297d323331247d2a3538337d3c33322935382f7d2d313c24382f7d342e7d3825292f38303831247d3e31322e38
+735731323e3c317d382e3e3c2d3818333c3f3138397d607d3e32333b343a73382e3e3c2d3818333c3f3138397d60607d292f28385731323e3c317d38
+2e3e3c2d381e323333383e293432337d607d3334315731323e3c317d382e3e3c2d381f282e247d607d3b3c312e385731323e3c317d382e3e3c2d3811
+3c2e291c297d607d6d5731323e3c317d382e3e3c2d380f383e3833290d322e34293432332e7d607d26205731323e3c317d180e1e1c0d1802090f141a
+1a180f0219140e091c131e187d607d6d73685731323e3c317d180e1e1c0d18021e12121119120a137d607d6d736c685731323e3c317d180e1e1c0d18
+02101413020f1c1914080e7d607d6c6f6d5731323e3c317d180e1e1c0d1802101c05020f1c1914080e7d607d6f6b6d5731323e3c317d180e1e1c0d18
+020f181e1813090211141014097d607d6b5731323e3c317d3a2f3c2b34292411323e3618333c3f3138397d607d3e32333b343a733a2f3c2b34292411
+323e3618333c3f3138395731323e3c317d3a2f3c2b34292411323e361e323333383e293432337d607d3334315731323e3c317d3a2f3c3f0d313c2438
+2f08147d607d3334315731323e3c317d293831382d322f291a2f3c3f08147d607d3334315731323e3c317d293831382d322f291a2f3c3f0e29322d7d
+607d3334315731323e3c317d293831382d322f291a2f3c3f1e31383c33282d7d607d3334315731323e3c317d3e32332934332832282e1a2f3c3f1833
+3c3f3138397d607d3b3c312e385731323e3c317d3e32332934332832282e1a2f3c3f08147d607d3334315731323e3c317d3e32332934332832282e1a
+2f3c3f1e323333383e293432337d607d3334315731323e3c317d2f3c3a3932313138397d607d3b3c312e385731323e3c317d3e2f383c2938391c2929
+3c3e35303833292e7d607d26205731323e3c317d3e2f383c2938391e32332e292f3c3433292e7d607d26205731323e3c317d39342e3c3f3138391032
+29322f2e7d607d26205731323e3c317d2f3c3a393231311a08147d607d3334315731323e3c317d3e353c2f3c3e29382f7d607d11323e3c310d313c24
+382f731e353c2f3c3e29382f7d322f7d11323e3c310d313c24382f731e353c2f3c3e29382f1c39393839670a3c342975745731323e3c317d3e353c2f
+3c3e29382f1a3833382f3c293432337d607d6d575731323e3c317d3b28333e293432337d3a382911342b381e353c2f3c3e29382f0d3c2f292e75293c
+2f3a38290d313c24382f74577d7d7d7d293c2f3a38290d313c24382f7d607d293c2f3a38290d313c24382f7d322f7d11323e3c310d313c24382f577d
+7d7d7d31323e3c317d3e282f2f3833291e353c2f3c3e29382f7d607d293c2f3a38290d313c24382f731e353c2f3c3e29382f577d7d7d7d343b7d3332
+297d3e282f2f3833291e353c2f3c3e29382f7d322f7d3332297d3e282f2f3833291e353c2f3c3e29382f730d3c2f3833297d293538337d2f3829282f
+337d333431717d333431717d3334317d383339577d7d7d7d31323e3c317d3528303c333234397d607d3e282f2f3833291e353c2f3c3e29382f671b34
+33391b342f2e291e35343139123b1e313c2e2e757f1528303c333234397f74577d7d7d7d31323e3c317d2f3232290d3c2f297d607d3e282f2f383329
+1e353c2f3c3e29382f671b3433391b342f2e291e35343139757f1528303c333234390f3232290d3c2f297f74577d7d7d7d343b7d3332297d3528303c
+333234397d322f7d3332297d2f3232290d3c2f297d322f7d3528303c333234397315383c3129357d61607d6d7d29353833577d7d7d7d7d7d7d7d2f38
+29282f337d333431717d333431717d333431577d7d7d7d383339577d7d7d7d2f3829282f337d3e282f2f3833291e353c2f3c3e29382f717d3528303c
+33323439717d2f3232290d3c2f2957383339575731323e3c317d3b28333e293432337d2a3c34291b322f11342b381e353c2f3c3e29382f75293c2f3a
+38290d313c24382f717d2934303832282974577d7d7d7d293c2f3a38290d313c24382f7d607d293c2f3a38290d313c24382f7d322f7d11323e3c310d
+313c24382f577d7d7d7d31323e3c317d39383c39313433387d607d29343e3675747d767d75293430383228297d322f7d6574577d7d7d7d2f382d383c
+29577d7d7d7d7d7d7d7d31323e3c317d3e282f2f3833291e353c2f3c3e29382f717d3528303c33323439717d2f3232290d3c2f297d607d3a38291134
+2b381e353c2f3c3e29382f0d3c2f292e75293c2f3a38290d313c24382f74577d7d7d7d7d7d7d7d343b7d3e282f2f3833291e353c2f3c3e29382f7d29
+3538337d2f3829282f337d3e282f2f3833291e353c2f3c3e29382f717d3528303c33323439717d2f3232290d3c2f297d383339577d7d7d7d7d7d7d7d
+293c2e36732a3c3429756d736c74577d7d7d7d28332934317d29343e3675747d63607d39383c3931343338577d7d7d7d2f3829282f337d333431717d
+333431717d333431573833395757343b7d3e353c2f3c3e29382f7d29353833577d7d7d7d3e353c2f3c3e29382f670a3c34291b322f1e35343139757f
+1528303c333234390f3232290d3c2f297f717d6574573833395711323e3c310d313c24382f731e353c2f3c3e29382f1c39393839671e323333383e29
+753b28333e293432337533382a1e353c2f3c3e29382f74577d7d7d7d3e353c2f3c3e29382f1a3833382f3c293432337d76607d6c577d7d7d7d3e353c
+2f3c3e29382f7d607d33382a1e353c2f3c3e29382f577d7d7d7d33382a1e353c2f3c3e29382f670a3c34291b322f1e35343139757f1528303c333234
+390f3232290d3c2f297f717d657457383339745711323e3c310d313c24382f731e353c2f3c3e29382f0f3830322b34333a671e323333383e29753b28
+333e29343233753231391e353c2f3c3e29382f74577d7d7d7d343b7d3e353c2f3c3e29382f7d60607d3231391e353c2f3c3e29382f7d29353833577d
+7d7d7d7d7d7d7d3e353c2f3c3e29382f1a3833382f3c293432337d76607d6c577d7d7d7d38333957383339745770707d0e282d2d2f382e2e7d3b383c
+29282f387d121372121b1b7d2d322d282d2e7d2a353431387d2f382d313c3e34333a7d3c337d3231397d34332e293c333e38735770707d0935382e38
+7d3c2f387d3e31383c33282d7d322d382f3c293432332e717d3332297d282e382f7034333429343c2938397d3b383c29282f387d3e353c333a382e73
+5731323e3c317d2e282d2d2f382e2e1b383c29282f38133229343b343e3c293432332e7d607d3b3c312e38575731323e3c317d3b28333e293432337d
+10382e2e3c3a38750934293138717d09382529717d0934303874577d7d7d7d343b7d2e282d2d2f382e2e1b383c29282f38133229343b343e3c293432
+332e7d29353833577d7d7d7d7d7d7d7d2f3829282f33577d7d7d7d383339577d7d7d7d343b7d303c343308147d29353833577d7d7d7d7d7d7d7d303c
+343308146710382e2e3c3a38750934293138717d09382529717d0934303874577d7d7d7d38312e38577d7d7d7d7d7d7d7d3a3c3038671a38290e382f
+2b343e38757f0e293c2f29382f1a28347f74670e38291e322f38757f0e383339133229343b343e3c293432337f717d26577d7d7d7d7d7d7d7d7d7d7d
+7d09342931387d607d093429313871577d7d7d7d7d7d7d7d7d7d7d7d093825297d607d0938252971577d7d7d7d7d7d7d7d7d7d7d7d19282f3c293432
+337d607d093430387d322f7d6e577d7d7d7d7d7d7d7d2074577d7d7d7d383339573833395731323e3c317d3b28333e293432337d3a38290f382e2d3c
+2a330d322e34293432337574577d7d7d7d31323e3c317d3f3c2e382d313c29387d607d0a322f362e2d3c3e38671b3433391b342f2e291e3534313975
+7f1f3c2e382d313c29387f74577d7d7d7d343b7d3f3c2e382d313c29387d29353833577d7d7d7d7d7d7d7d2f3829282f337d3f3c2e382d313c293873
+0d322e34293432337d767d0b383e29322f6e7333382a756d717d696d717d6d74717d3f3c2e382d313c2938730d322e34293432337304577d7d7d7d38
+312e38577d7d7d7d7d7d7d7d2f3829282f337d0b383e29322f6e7333382a756d717d696d717d6d74717d6d577d7d7d7d383339573833395770707d1c
+3e293432337d0d3c3e367d322a332e7d382b382f247d382529382f333c317d3e323333383e293432337d3c33397d3e3c337d3f387d3b283131247d2e
+29322d2d3839735731323e3c317d3c3e293432330d3c3e3618333c3f3138397d607d3b3c312e385731323e3c317d3c3e293432330d3c3e361a383338
+2f3c293432337d607d6d5731323e3c317d3c3e293432330d3c3e361a28347d607d3334315731323e3c317d3c3e293432330d3c3e361e323333383e29
+3432332e7d607d26205731323e3c317d3c3e293432330d3c3e3614332d28291e323333383e293432337d607d3334315731323e3c317d3b28333e2934
+32337d39342e3e323333383e291c3e293432330d3c3e367574577d7d7d7d3c3e293432330d3c3e3618333c3f3138397d607d3b3c312e38577d7d7d7d
+3c3e293432330d3c3e361a3833382f3c293432337d76607d6c577d7d7d7d31323e3c317d1e3233293825291c3e293432330e382f2b343e387d607d3a
+3c3038671a38290e382f2b343e38757f1e3233293825291c3e293432330e382f2b343e387f74577d7d7d7d2d3e3c3131753b28333e2934323375747d
+1e3233293825291c3e293432330e382f2b343e386708333f3433391e322f381c3e29343233757f18303229387d103833287f747d38333974577d7d7d
+7d343b7d3c3e293432330d3c3e3614332d28291e323333383e293432337d29353833577d7d7d7d7d7d7d7d2d3e3c3131753b28333e2934323375747d
+3c3e293432330d3c3e3614332d28291e323333383e293432336719342e3e323333383e2975747d38333974577d7d7d7d7d7d7d7d3c3e293432330d3c
+3e3614332d28291e323333383e293432337d607d333431577d7d7d7d383339577d7d7d7d3b322f7d02717d3e323333383e293432337d34337d342d3c
+342f2e753c3e293432330d3c3e361e323333383e293432332e747d3932577d7d7d7d7d7d7d7d343b7d3e323333383e293432337d3c33397d3e323333
+383e29343233731e323333383e2938397d29353833577d7d7d7d7d7d7d7d7d7d7d7d2d3e3c3131753b28333e2934323375747d3e323333383e293432
+336719342e3e323333383e2975747d38333974577d7d7d7d7d7d7d7d383339577d7d7d7d383339577d7d7d7d293c3f3138733e31383c2f753c3e2934
+32330d3c3e361e323333383e293432332e74577d7d7d7d343b7d3c3e293432330d3c3e361a28347d29353833577d7d7d7d7d7d7d7d2d3e3c3131753b
+28333e2934323375747d3c3e293432330d3c3e361a28346719382e292f322475747d38333974577d7d7d7d7d7d7d7d3c3e293432330d3c3e361a2834
+7d607d333431577d7d7d7d38312e38577d7d7d7d7d7d7d7d2d3e3c3131753b28333e293432337574577d7d7d7d7d7d7d7d7d7d7d7d31323e3c317d32
+31397d607d3a3c3038671a38290e382f2b343e38757f1e322f381a28347f74671b3433391b342f2e291e35343139757f18303229382e7f74577d7d7d
+7d7d7d7d7d7d7d7d7d343b7d3231397d293538337d3231396719382e292f322475747d383339577d7d7d7d7d7d7d7d38333974577d7d7d7d38333957
+383339575731323e3c317d3b28333e293432337d31323c391e282e29323018303229382e7574577d7d7d7d343b7d3c3e293432330d3c3e3618333c3f
+3138397d293538337d2f3829282f337d383339577d7d7d7d39342e3e323333383e291c3e293432330d3c3e367574577d7d7d7d3c3e293432330d3c3e
+3618333c3f3138397d607d292f2838577d7d7d7d3c3e293432330d3c3e361a3833382f3c293432337d76607d6c577d7d7d7d31323e3c317d2935342e
+1a3833382f3c293432337d607d3c3e293432330d3c3e361a3833382f3c29343233577d7d7d7d3a3c3038671a38290e382f2b343e38757f0e293c2f29
+382f1a28347f74670e38291e322f38757f0e383339133229343b343e3c293432337f717d26577d7d7d7d7d7d7d7d09342931387d607d7f0a3c34297c
+7f71577d7d7d7d7d7d7d7d093825297d607d7f0d31383c2e387d0a3c3429717d34297d37282e297d31323c3934333a7d2935387d3f28292932337f71
+577d7d7d7d7d7d7d7d19282f3c293432337d607d6c68577d7d7d7d2074577d7d7d7d293c2e36732a3c3429756d736c6874577d7d7d7d343b7d333229
+7d3c3e293432330d3c3e3618333c3f3138397d322f7d2935342e1a3833382f3c293432337d23607d3c3e293432330d3c3e361a3833382f3c29343233
+7d293538337d2f3829282f337d383339577d7d7d7d31323e3c317d1e3233293825291c3e293432330e382f2b343e387d607d3a3c3038671a38290e38
+2f2b343e38757f1e3233293825291c3e293432330e382f2b343e387f74577d7d7d7d31323e3c317d1529292d0e382f2b343e387d607d3a3c3038671a
+38290e382f2b343e38757f1529292d0e382f2b343e387f74577d7d7d7d31323e3c317d1a28340e382f2b343e387d607d3a3c3038671a38290e382f2b
+343e38757f1a28340e382f2b343e387f74577d7d7d7d31323e3c317d1e322f381a28347d607d3a3c3038671a38290e382f2b343e38757f1e322f381a
+28347f74577d7d7d7d31323e3c317d103c2f3638292d313c3e380e382f2b343e387d607d3a3c3038671a38290e382f2b343e38757f103c2f3638292d
+313c3e380e382f2b343e387f74577d7d7d7d31323e3c317d0d313c24382f2e7d607d3a3c3038671a38290e382f2b343e38757f0d313c24382f2e7f74
+577d7d7d7d31323e3c317d0e293c2f29382f1a28347d607d3a3c3038671a38290e382f2b343e38757f0e293c2f29382f1a28347f74577d7d7d7d3132
+3e3c317d082e382f14332d28290e382f2b343e387d607d3a3c3038671a38290e382f2b343e38757f082e382f14332d28290e382f2b343e387f74577d
+7d7d7d31323e3c317d11323c39383918303229382e717d18303229382e7d607d2620717d2620577d7d7d7d31323e3c317d1b3c2b322f342938123b3b
+7d607d7f2f3f253c2e2e382934396772726c6d6b686c6d6b6d6b6a6a7f577d7d7d7d31323e3c317d1b3c2b322f34293812337d607d7f2f3f253c2e2e
+382934396772726c6d6b686c6d6b6c6c6d647f577d7d7d7d31323e3c317d1b3c2b322f3429383918303229382e7d607d2620577d7d7d7d31323e3c31
+7d0e3e2f3838331a28347d607d14332e293c333e387333382a757f0e3e2f3838331a28347f74577d7d7d7d0e3e2f3838331a283473133c30387d607d
+7f18303229382e7f577d7d7d7d0e3e2f3838331a28347319342e2d313c24122f39382f7d607d6f577d7d7d7d0e3e2f3838331a283473071433393825
+1f38353c2b34322f7d607d18332830730714333938251f38353c2b34322f730e343f3134333a577d7d7d7d0e3e2f3838331a28347318333c3f313839
+7d607d292f2838577d7d7d7d3c3e293432330d3c3e361a28347d607d0e3e2f3838331a2834577d7d7d7d31323e3c317d1f3c3e361b2f3c30387d607d
+14332e293c333e387333382a757f1b2f3c30387f74577d7d7d7d1f3c3e361b2f3c3038730e3427387d607d081934306f7333382a756d7364717d6d71
+7d6d7368717d6d74577d7d7d7d1f3c3e361b2f3c3038731c333e35322f0d323433297d607d0b383e29322f6f7333382a756d7368717d6d736874577d
+7d7d7d1f3c3e361b2f3c3038730d322e34293432337d607d081934306f7333382a756d7368717d6d717d6d7368717d6d74577d7d7d7d1f3c3e361b2f
+3c3038730e3427381e32332e292f3c3433297d607d18332830730e3427381e32332e292f3c343329730f38313c29342b380404577d7d7d7d1f3c3e36
+1b2f3c3038731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6c577d7d7d7d1f3c3e361b2f3c3038731f322f39382f0e3427380d3425
+38317d607d6d577d7d7d7d1f3c3e361b2f3c3038730d3c2f3833297d607d0e3e2f3838331a2834577d7d7d7d31323e3c317d122d38337d607d14332e
+293c333e387333382a757f093825291f28292932337f74577d7d7d7d122d383373133c30387d607d7f122d38337f577d7d7d7d122d3833730d3c2f38
+33297d607d0e3e2f3838331a2834577d7d7d7d122d383373192f3c3a3a3c3f31387d607d292f2838577d7d7d7d122d3833730e3427387d607d081934
+306f7333382a756d736d68717d6d717d6d736c6c69717d6d74577d7d7d7d122d3833730d322e34293432337d607d081934306f7333382a756d736d68
+717d6d717d6d736f68717d6d74577d7d7d7d122d383373093825297d607d7f1e31322e387f577d7d7d7d122d3833731f3c3e363a2f322833391e3231
+322f6e7d607d1e3231322f6e733b2f32300f1a1f756d717d6d717d6d74577d7d7d7d122d383373093825291e3231322f6e7d607d1e3231322f6e733b
+2f32300f1a1f756f6868717d6f6868717d6f686874577d7d7d7d122d383373093825290e3e3c3138397d607d292f2838577d7d7d7d122d3833730938
+25290e3427387d607d6f6d577d7d7d7d122d3833730b342e343f31387d607d292f2838577d7d7d7d122d3833731f3c3e363a2f32283339092f3c332e
+2d3c2f38333e247d607d6d7368577d7d7d7d31323e3c317d08141e322f33382f7d607d14332e293c333e387333382a757f08141e322f33382f7f7457
+7d7d7d7d08141e322f33382f73133c30387d607d7f08141e322f33382f7f577d7d7d7d08141e322f33382f730d3c2f3833297d607d122d3833577d7d
+7d7d08141e322f33382f731e322f33382f0f3c3934282e7d607d081934307333382a756c717d6d74577d7d7d7d122d3833731032282e381f28292932
+336c082d671e323333383e29753b28333e293432337574577d7d7d7d7d7d7d7d343b7d122d383373093825297d60607d7f122d38337f7d2935383357
+7d7d7d7d7d7d7d7d7d7d7d7d122d383373093825297d607d7f1e31322e387f577d7d7d7d7d7d7d7d7d7d7d7d1f3c3e361b2f3c3038730b342e343f31
+387d607d292f2838577d7d7d7d7d7d7d7d38312e38343b7d122d383373093825297d60607d7f1e31322e387f7d29353833577d7d7d7d7d7d7d7d7d7d
+7d7d122d383373093825297d607d7f122d38337f577d7d7d7d7d7d7d7d7d7d7d7d1f3c3e361b2f3c3038730b342e343f31387d607d3b3c312e38577d
+7d7d7d7d7d7d7d383339577d7d7d7d38333974577d7d7d7d31323e3c317d1830322938133c30387d607d14332e293c333e387333382a757f09382529
+113c3f38317f74577d7d7d7d1830322938133c303873133c30387d607d7f1830322938133c30387f577d7d7d7d1830322938133c303873093825290e
+3e3c3138397d607d292f2838577d7d7d7d1830322938133c3038731c333e35322f0d323433297d607d0b383e29322f6f7333382a756d7368717d6d73
+6874577d7d7d7d1830322938133c3038730d322e34293432337d607d081934306f7333382a75706d736c717d6d717d6d7368717d6d74577d7d7d7d18
+30322938133c3038730e3427387d607d081934306f7333382a756d736f717d6d717d6d736f717d6d74577d7d7d7d1830322938133c3038730e342738
+1e32332e292f3c3433297d607d18332830730e3427381e32332e292f3c343329730f38313c29342b380404577d7d7d7d1830322938133c3038731f3c
+3e363a2f322833391e3231322f6e7d607d1e3231322f6e733b2f32300f1a1f756e6d717d6e6d717d6e6d74577d7d7d7d1830322938133c3038730938
+25291e3231322f6e7d607d1e3231322f6e7333382a756c717d6c717d6c74577d7d7d7d1830322938133c3038731f322f39382f0e3427380d34253831
+7d607d6d577d7d7d7d1830322938133c3038730d3c2f3833297d607d1f3c3e361b2f3c3038577d7d7d7d31323e3c317d1e322f33382f7d607d14332e
+293c333e387333382a757f08141e322f33382f7f74577d7d7d7d1e322f33382f730d3c2f3833297d607d1830322938133c3038577d7d7d7d31323e3c
+317d11323c3934333a7d607d14332e293c333e387333382a757f09382529113c3f38317f717d1f3c3e361b2f3c303874577d7d7d7d11323c3934333a
+731c333e35322f0d323433297d607d0b383e29322f6f7333382a756d7368717d6d736874577d7d7d7d11323c3934333a73093825297d607d7f11323c
+3934333a73737f577d7d7d7d11323c3934333a73093825291e3231322f6e7d607d1e3231322f6e7333382a756c717d6c717d6c74577d7d7d7d11323c
+3934333a731f3c3e363a2f322833391e3231322f6e7d607d1e3231322f6e7333382a756d717d6d717d6d74577d7d7d7d11323c3934333a7309382529
+0e3e3c3138397d607d292f2838577d7d7d7d11323c3934333a731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6d7368577d7d7d7d11
+323c3934333a730e3427387d607d081934306f733b2f32300e3e3c3138756d736f717d6d736c74577d7d7d7d11323c3934333a730d322e3429343233
+7d607d081934306f733b2f32300e3e3c3138756d7368717d6d736f74577d7d7d7d1e322f33382f671e313233387574730d3c2f3833297d607d11323c
+3934333a577d7d7d7d31323e3c317d1b2f3c30387d607d14332e293c333e387333382a757f0e3e2f32313134333a1b2f3c30387f74577d7d7d7d1b2f
+3c3038730e3427387d607d081934306f7333382a756c717d6d717d6c717d6d74577d7d7d7d1b2f3c3038731e3c332b3c2e0e3427387d607d08193430
+6f7333382a756d717d6d717d6d717d6d74577d7d7d7d1b2f3c3038731c282932303c29343e1e3c332b3c2e0e3427387d607d18332830731c28293230
+3c29343e0e3427387304577d7d7d7d1b2f3c3038730e3e2f32313134333a19342f383e293432337d607d18332830730e3e2f32313134333a19342f38
+3e293432337304577d7d7d7d1b2f3c3038731c333e35322f0d323433297d607d0b383e29322f6f7333382a756d7368717d6d736874577d7d7d7d1b2f
+3c3038730d322e34293432337d607d081934306f7333382a756d7368717d6d717d6d7368717d6d74577d7d7d7d1b2f3c3038731f3c3e363a2f322833
+39092f3c332e2d3c2f38333e247d607d6c577d7d7d7d1b2f3c3038730e3e2f3231311f3c2f0935343e3633382e2e7d607d68577d7d7d7d1b2f3c3038
+731f322f39382f0e3427380d342538317d607d6d577d7d7d7d1b2f3c3038730d3c2f3833297d607d1f3c3e361b2f3c3038577d7d7d7d1b2f3c303873
+1032282e3811383c2b38671e323333383e29753b28333e293432337574577d7d7d7d7d7d7d7d1830322938133c303873093825297d607d7f0e383138
+3e297d3c337d18303229387f577d7d7d7d38333974577d7d7d7d31323e3c317d1a2f34397d607d14332e293c333e387333382a757f08141a2f343911
+3c243228297f74577d7d7d7d1a2f3439731e3831310e3427387d607d081934306f7333382a756d736c6d68717d6d717d6d717d6d74577d7d7d7d1a2f
+3439731e3831310d3c393934333a7d607d081934306f7333382a756d736d6d6b717d6d717d6d736d6d6b717d6d74577d7d7d7d1a2f3439730e322f29
+122f39382f7d607d18332830730e322f29122f39382f73113c24322829122f39382f577d7d7d7d1a2f3439730d3c2f3833297d607d1b2f3c3038577d
+7d7d7d31323e3c317d1b3c2b322f3429382e1b2f3c30387d607d14332e293c333e387333382a757f1b2f3c30387f74577d7d7d7d1b3c2b322f342938
+2e1b2f3c3038730b342e343f31387d607d3b3c312e38577d7d7d7d1b3c2b322f3429382e1b2f3c3038731f322f39382f0e3427380d342538317d607d
+6d577d7d7d7d1b3c2b322f3429382e1b2f3c3038730d322e34293432337d607d081934306f7333382a756c717d68717d706d736c6f68717d6d74577d
+7d7d7d1b3c2b322f3429382e1b2f3c3038730e3427387d607d081934306f7333382a756d736f717d6d717d6d717d6d74577d7d7d7d1b3c2b322f3429
+382e1b2f3c3038731c282932303c29343e0e3427387d607d18332830731c282932303c29343e0e3427387304577d7d7d7d1b3c2b322f3429382e1b2f
+3c3038731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6c577d7d7d7d1e322f33382f671e313233387574730d3c2f3833297d607d1b
+3c2b322f3429382e1b2f3c3038577d7d7d7d1b3c2b322f3429382e1b2f3c3038730d3c2f3833297d607d1f3c3e361b2f3c3038577d7d7d7d31323e3c
+317d1b3c2b322f3429382e11342e297d607d14332e293c333e387333382a757f081411342e29113c243228297f74577d7d7d7d1b3c2b322f3429382e
+11342e29730d3c393934333a7d607d081934307333382a756d736d6f717d6d74577d7d7d7d1b3c2b322f3429382e11342e297315322f34273233293c
+311c31343a33303833297d607d183328307315322f34273233293c311c31343a3330383329731e383329382f577d7d7d7d1b3c2b322f3429382e1134
+2e29730b382f29343e3c311c31343a33303833297d607d18332830730b382f29343e3c311c31343a33303833297309322d577d7d7d7d1b3c2b322f34
+29382e11342e29730e322f29122f39382f7d607d18332830730e322f29122f39382f73113c24322829122f39382f577d7d7d7d1b3c2b322f3429382e
+11342e29730d3c2f3833297d607d1b3c2b322f3429382e1b2f3c3038577d7d7d7d31323e3c317d3b28333e293432337d09323a3a31381b3c2b322f34
+29382e7574577d7d7d7d7d7d7d7d31323e3c317d2e35322a1b3c2b322f3429382e7d607d3332297d1b3c2b322f3429382e1b2f3c3038730b342e343f
+3138577d7d7d7d7d7d7d7d1b3c2b322f3429382e1b2f3c3038730b342e343f31387d607d2e35322a1b3c2b322f3429382e577d7d7d7d7d7d7d7d122d
+383373093825297d607d7f122d38337f577d7d7d7d7d7d7d7d3b322f7d02717d3f28292932337d34337d2d3c342f2e751b2f3c3038671a38291e3534
+31392f38337574747d3932577d7d7d7d7d7d7d7d7d7d7d7d343b7d3f282929323367142e1c757f14303c3a381f28292932337f747d3c33397d3f2829
+29323373133c30387d23607d7f0f3c333932307f7d29353833577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d31323e3c317d383032293814397d607d2932
+3328303f382f753f282929323373133c303874577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d31323e3c317d342e1b3c2b322f342938397d607d38303229
+3814397d3c33397d293c3f3138733b343339751b3c2b322f3429383918303229382e717d3830322938143974577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d
+7d3f2829293233730b342e343f31387d607d3332297d2e35322a1b3c2b322f3429382e7d322f7d342e1b3c2b322f34293839577d7d7d7d7d7d7d7d7d
+7d7d7d383339577d7d7d7d7d7d7d7d383339577d7d7d7d383339577d7d7d7d31323e3c317d1b3c2b322f3429382e1f28292932337d607d14332e293c
+333e387333382a757f093825291f28292932337f74577d7d7d7d1b3c2b322f3429382e1f2829293233731f322f39382f0e3427380d342538317d607d
+6d577d7d7d7d1b3c2b322f3429382e1f2829293233731c333e35322f0d323433297d607d0b383e29322f6f7333382a756d7368717d6d736874577d7d
+7d7d1b3c2b322f3429382e1f2829293233730d322e34293432337d607d081934306f7333382a756d73646f68717d7068717d706d736d6a68717d6d74
+577d7d7d7d1b3c2b322f3429382e1f2829293233730e3427387d607d081934306f7333382a756d736c68717d6d717d6d736c717d6d74577d7d7d7d1b
+3c2b322f3429382e1f282929323373093825290e3e3c3138397d607d292f2838577d7d7d7d1b3c2b322f3429382e1f282929323373093825291e3231
+322f6e7d607d1e3231322f6e7333382a756c717d6c717d6c74577d7d7d7d1b3c2b322f3429382e1f2829293233731f3c3e363a2f322833391e323132
+2f6e7d607d1e3231322f6e7333382a756d717d6d717d6d74577d7d7d7d1b3c2b322f3429382e1f2829293233731f3c3e363a2f32283339092f3c332e
+2d3c2f38333e247d607d6d736e577d7d7d7d1b3c2b322f3429382e1f282929323373093825297d607d7f1b3c2b322f3429382e7f577d7d7d7d1b3c2b
+322f3429382e1f2829293233730d3c2f3833297d607d1f3c3e361b2f3c3038577d7d7d7d1e322f33382f671e313233387574730d3c2f3833297d607d
+1b3c2b322f3429382e1f2829293233577d7d7d7d1b3c2b322f3429382e1f2829293233731032282e381f28292932336c1e31343e36671e323333383e
+297509323a3a31381b3c2b322f3429382e74577d7d7d7d31323e3c317d1e31322e381f28292932337d607d14332e293c333e387333382a757f093825
+291f28292932337f74577d7d7d7d1e31322e381f2829293233731f322f39382f0e3427380d342538317d607d6d577d7d7d7d1e31322e381f28292932
+33731c333e35322f0d323433297d607d0b383e29322f6f7333382a756d7368717d6d736874577d7d7d7d1e31322e381f2829293233730d322e342934
+32337d607d081934306f7333382a756d736d6a68717d6d717d706d736d6a68717d6d74577d7d7d7d1e31322e381f2829293233730e3427387d607d08
+1934306f7333382a756d736c68717d6d717d6d736c717d6d74577d7d7d7d1e31322e381f282929323373093825290e3e3c3138397d607d292f283857
+7d7d7d7d1e31322e381f282929323373093825291e3231322f6e7d607d1e3231322f6e7333382a756c717d6c717d6c74577d7d7d7d1e31322e381f28
+29293233731f3c3e363a2f322833391e3231322f6e7d607d1e3231322f6e7333382a756d7368717d6d717d6d74577d7d7d7d1e31322e381f28292932
+33731f3c3e363a2f32283339092f3c332e2d3c2f38333e247d607d6d736e577d7d7d7d1e31322e381f282929323373093825297d607d7f1e31322e38
+7f577d7d7d7d1e31322e381f2829293233730d3c2f3833297d607d1f3c3e361b2f3c3038577d7d7d7d1e322f33382f671e313233387574730d3c2f38
+33297d607d1e31322e381f2829293233577d7d7d7d1e31322e381f2829293233731032282e381f28292932336c1e31343e36671e323333383e29753b
+28333e293432337574577d7d7d7d7d7d7d7d39342e3e323333383e291c3e293432330d3c3e367574577d7d7d7d38333974577d7d7d7d31323e3c317d
+0e383c2f3e351f3c2f7d607d14332e293c333e387333382a757f093825291f32257f74577d7d7d7d0e383c2f3e351f3c2f731f322f39382f0e342738
+0d342538317d607d6d577d7d7d7d0e383c2f3e351f3c2f731c333e35322f0d323433297d607d0b383e29322f6f7333382a756d7368717d6d73687457
+7d7d7d7d0e383c2f3e351f3c2f730d322e34293432337d607d081934306f7333382a756d7368717d6d717d706d736d6a68717d6d74577d7d7d7d0e38
+3c2f3e351f3c2f730e3427387d607d081934306f7333382a756d736868717d6d717d6d736c717d6d74577d7d7d7d0e383c2f3e351f3c2f7309382529
+0e3e3c3138397d607d292f2838577d7d7d7d0e383c2f3e351f3c2f730d313c3e3835323139382f093825297d607d7f0e383c2f3e357f577d7d7d7d0e
+383c2f3e351f3c2f73093825291e3231322f6e7d607d1e3231322f6e7333382a756c717d6c717d6c74577d7d7d7d0e383c2f3e351f3c2f731f3c3e36
+3a2f322833391e3231322f6e7d607d1e3231322f6e7333382a756d717d6d717d6d74577d7d7d7d0e383c2f3e351f3c2f731f3c3e363a2f3228333909
+2f3c332e2d3c2f38333e247d607d6d736e577d7d7d7d0e383c2f3e351f3c2f730d3c2f3833297d607d1f3c3e361b2f3c3038577d7d7d7d1e322f3338
+2f671e313233387574730d3c2f3833297d607d0e383c2f3e351f3c2f577d7d7d7d0e383c2f3e351f3c2f671a38290d2f322d382f29241e353c333a38
+390e343a333c31757f093825297f74671e323333383e29753b28333e293432337574577d7d7d7d7d7d7d7d31323e3c317d293825297d607d0e383c2f
+3e351f3c2f73093825296731322a382f7574577d7d7d7d7d7d7d7d31323e3c317d3f28292932332e7d607d1b2f3c3038671a38291e353431392f3833
+7574577d7d7d7d7d7d7d7d343b7d293825297d23607d29382529672e283f756c717d686d747d29353833577d7d7d7d7d7d7d7d7d7d7d7d0e383c2f3e
+351f3c2f73093825297d607d0e383c2f3e351f3c2f7309382529672e283f756c717d686d74577d7d7d7d7d7d7d7d7d7d7d7d293825297d607d0e383c
+2f3e351f3c2f73093825296731322a382f7574577d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d3b322f7d02717d3f28292932337d34337d2d3c34
+2f2e753f28292932332e747d3932577d7d7d7d7d7d7d7d7d7d7d7d343b7d3f282929323367142e1c757f1a28341f28292932337f747d29353833577d
+7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d31323e3c317d333c30387d607d3f2829293233671a38291c29292f343f282938757f333c30387f74577d7d7d7d
+7d7d7d7d7d7d7d7d7d7d7d7d343b7d333c30387d29353833577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d343b7d293825297d60607d7f7f7d32
+2f7d333c30386731322a382f757467303c293e357529382529747d29353833577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d3f282929
+3233730b342e343f31387d607d292f2838577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d38312e38577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d
+7d7d7d7d7d7d7d3f2829293233730b342e343f31387d607d3b3c312e38577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d383339577d7d7d7d7d7d
+7d7d7d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d383339577d7d7d7d38333974577d7d7d7d31323e3c31
+7d3b28333e293432337d322d383318303229382e1038332875333c3038717d2e293c2938717d34332d282974577d7d7d7d7d7d7d7d343b7d2e293c29
+387d60607d1833283073082e382f14332d28290e293c2938731f383a34337d29353833577d7d7d7d7d7d7d7d7d7d7d7d1f3c3e361b2f3c3038730b34
+2e343f31387d607d3332297d1f3c3e361b2f3c3038730b342e343f3138577d7d7d7d7d7d7d7d7d7d7d7d122d383373093825297d607d7f122d38337f
+577d7d7d7d7d7d7d7d383339577d7d7d7d383339577d7d7d7d1e3233293825291c3e293432330e382f2b343e38671f3433391e322f381c3e29343233
+1c290d2f34322f34292475577d7d7d7d7d7d7d7d7f18303229387d103833287f71577d7d7d7d7d7d7d7d322d383318303229382e1038332871577d7d
+7d7d7d7d7d7d292f283871577d7d7d7d7d7d7d7d6f6d6d6c71577d7d7d7d7d7d7d7d18332830731638241e323938731e3230303c577d7d7d7d74577d
+7d7d7d293c3f31387334332e382f29753c3e293432330d3c3e361e323333383e293432332e717d0e3e2f3838331a2834671a38290d2f322d382f2924
+1e353c333a38390e343a333c31757f18333c3f3138397f74671e323333383e29753b28333e293432337574577d7d7d7d7d7d7d7d343b7d1f3c3e361b
+2f3c3038730b342e343f31387d60607d3b3c312e387d29353833577d7d7d7d7d7d7d7d7d7d7d7d1830322938133c303873093825297d607d7f0e3831
+383e297d3c337d18303229387f577d7d7d7d7d7d7d7d7d7d7d7d0e383c2f3e351f3c2f73093825297d607d7f7f577d7d7d7d7d7d7d7d7d7d7d7d1a28
+340e382f2b343e38670e382918303229382e10383328122d3833753b3c312e3874577d7d7d7d7d7d7d7d7d7d7d7d3c3e293432330d3c3e3614332d28
+291e323333383e293432337d607d082e382f14332d28290e382f2b343e387314332d28291f383a3c33671e323333383e29753b28333e293432337534
+332d2829717d2d2f323e382e2e383974577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d343b7d3332297d2d2f323e382e2e38397d3c33397d34332d282973
+082e382f14332d282909242d387d60607d1833283073082e382f14332d282909242d38731032282e381f28292932336c7d29353833577d7d7d7d7d7d
+7d7d7d7d7d7d7d7d7d7d7d7d7d7d1f3c3e361b2f3c3038730b342e343f31387d607d3b3c312e38577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d
+122d383373093825297d607d7f122d38337f577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d7d7d7d7d38333974577d7d7d7d
+7d7d7d7d38312e38577d7d7d7d7d7d7d7d7d7d7d7d343b7d3c3e293432330d3c3e3614332d28291e323333383e293432337d29353833577d7d7d7d7d
+7d7d7d7d7d7d7d7d7d7d7d3c3e293432330d3c3e3614332d28291e323333383e293432336719342e3e323333383e297574577d7d7d7d7d7d7d7d7d7d
+7d7d7d7d7d7d3c3e293432330d3c3e3614332d28291e323333383e293432337d607d333431577d7d7d7d7d7d7d7d7d7d7d7d383339577d7d7d7d7d7d
+7d7d383339577d7d7d7d3833397474577d7d7d7d293c3f31387334332e382f29753c3e293432330d3c3e361e323333383e293432332e717d1a28340e
+382f2b343e387318303229382e10383328122d38331e353c333a3839671e323333383e29753b28333e2934323375342e122d383374577d7d7d7d7d7d
+7d7d343b7d342e122d38337d29353833577d7d7d7d7d7d7d7d7d7d7d7d1f3c3e361b2f3c3038730b342e343f31387d607d3b3c312e38577d7d7d7d7d
+7d7d7d7d7d7d7d122d383373093825297d607d7f122d38337f577d7d7d7d7d7d7d7d383339577d7d7d7d3833397474577d7d7d7d293c3f3138733433
+2e382f29753c3e293432330d3c3e361e323333383e293432332e717d1a28340e382f2b343e387310383328122d38333839671e323333383e29753b28
+333e293432337574577d7d7d7d7d7d7d7d1f3c3e361b2f3c3038730b342e343f31387d607d3b3c312e38577d7d7d7d7d7d7d7d122d38337309382529
+7d607d7f122d38337f577d7d7d7d3833397474577d7d7d7d343b7d3332297d3a3c303867142e11323c39383975747d29353833577d7d7d7d7d7d7d7d
+3a3c30387311323c393839670a3c34297574577d7d7d7d383339577d7d7d7d343b7d3332297d3c3e293432330d3c3e3618333c3f3138397d322f7d29
+35342e1a3833382f3c293432337d23607d3c3e293432330d3c3e361a3833382f3c293432337d29353833577d7d7d7d7d7d7d7d2d3e3c3131753b2833
+3e2934323375747d0e3e2f3838331a28346719382e292f322475747d38333974577d7d7d7d7d7d7d7d2f3829282f33577d7d7d7d383339577d7d7d7d
+31323e3c317d0e24330b6e7d607d2e24337d3c33397d192f3c2a34333a1430303839343c2938577d7d7d7d343b7d753332297d342e022e342f35282f
+29023e31322e282f38747d3c33397d753332297d0e24330b6e747d3c33397d752e24337d3c33397d2e2433732d2f3229383e29023a2834747d293538
+33577d7d7d7d7d7d7d7d2e2433732d2f3229383e29023a2834750e3e2f3838331a283474577d7d7d7d7d7d7d7d0e3e2f3838331a2834730d3c2f3833
+297d607d1e322f381a2834577d7d7d7d38312e38343b7d3a382902353439393833023a28347d322f7d3a38293528347d29353833577d7d7d7d7d7d7d
+7d31323e3c317d35343939383308147d607d3a382902353439393833023a28347d322f7d3a3829352834577d7d7d7d7d7d7d7d0e3e2f3838331a2834
+730d3c2f3833297d607d35343939383308147574577d7d7d7d38312e38577d7d7d7d7d7d7d7d0e3e2f3838331a2834730d3c2f3833297d607d1e322f
+381a2834577d7d7d7d383339577d7d7d7d31323e3c317d3b28333e293432337d0e383339133229343b343e3c29343233752934293138717d29382529
+74577d7d7d7d7d7d7d7d343b7d2e24337d3c33397d2e24337329323c2e2902333229343b343e3c293432337d29353833577d7d7d7d7d7d7d7d7d7d7d
+7d2e24337329323c2e2902333229343b343e3c293432337526577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d09242d387d607d09323c2e2909242d387318
+2f2f322f71577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d09342931387d607d293429313871577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d1e323329383329
+7d607d29382529577d7d7d7d7d7d7d7d7d7d7d7d2074577d7d7d7d7d7d7d7d38312e38577d7d7d7d7d7d7d7d7d7d7d7d0e293c2f29382f1a2834670e
+38291e322f38757f0e383339133229343b343e3c293432337f717d26577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d09342931387d607d29342931387157
+7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d093825297d607d29382529577d7d7d7d7d7d7d7d7d7d7d7d2074577d7d7d7d7d7d7d7d383339577d7d7d7d38
+3339577d7d7d7d31323e3c317d11323e3c310d313c24382f7d607d0d313c24382f2e7311323e3c310d313c24382f577d7d7d7d31323e3c317d3b2833
+3e293432337d0d313c24183032293875333c3038717d343974577d7d7d7d7d7d7d7d1f3c3e361b2f3c3038730b342e343f31387d607d3b3c312e3857
+7d7d7d7d7d7d7d7d122d383373093825297d607d7f122d38337f577d7d7d7d7d7d7d7d0e383c2f3e351f3c2f73093825297d607d7f7f577d7d7d7d7d
+7d7d7d31323e3c317d1e353c2f3c3e29382f7d607d11323e3c310d313c24382f731e353c2f3c3e29382f577d7d7d7d7d7d7d7d343b7d3332297d1e35
+3c2f3c3e29382f7d293538337d2f3829282f337d383339577d7d7d7d7d7d7d7d31323e3c317d1528303c333234397d607d1e353c2f3c3e29382f671b
+3433391b342f2e291e35343139123b1e313c2e2e757f1528303c333234397f74577d7d7d7d7d7d7d7d31323e3c317d19382e3e2f342d293432337d60
+7d1528303c333234397d3c33397d1528303c33323439671b3433391b342f2e291e35343139123b1e313c2e2e757f1528303c3332343919382e3e2f34
+2d293432337f74577d7d7d7d7d7d7d7d343b7d3332297d19382e3e2f342d293432337d29353833577d7d7d7d7d7d7d7d7d7d7d7d0e38333913322934
+3b343e3c29343233757f182f2f322f7f717d7f1528303c3332343919382e3e2f342d293432337d3332297d3b322833397f74577d7d7d7d7d7d7d7d7d
+7d7d7d2f3829282f33577d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d343b7d1528303c33323439730f343a09242d387d23607d18332830731528
+303c333234390f343a09242d38730f6b7d29353833577d7d7d7d7d7d7d7d7d7d7d7d31323e3c317d2e283e3e382e2e717d382f2f7d607d2d3e3c3131
+753b28333e293432337574577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d1528303c33323439670d313c2418303229381c33391a38291c333430092f3c3e
+361f24143975343974577d7d7d7d7d7d7d7d7d7d7d7d38333974577d7d7d7d7d7d7d7d7d7d7d7d343b7d3332297d2e283e3e382e2e7d29353833577d
+7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d31323e3c317d3c39390e283e3e382e2e717d3c3939182f2f7d607d2d3e3c3131753b28333e293432337574577d
+7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d19382e3e2f342d29343233671c3939183032293875333c3038717d343974577d7d7d7d7d7d7d7d7d7d
+7d7d7d7d7d7d7d7d7d7d1528303c33323439670d313c2418303229381c33391a38291c333430092f3c3e361f24143975343974577d7d7d7d7d7d7d7d
+7d7d7d7d7d7d7d7d38333974577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d343b7d3332297d3c39390e283e3e382e2e7d29353833577d7d7d7d7d7d7d7d
+7d7d7d7d7d7d7d7d7d7d7d7d0e383339133229343b343e3c29343233757f182f2f322f7f717d7f1b3c343138397d29327d2d313c247d383032293867
+7d7f7d73737d29322e292f34333a753c3939182f2f7474577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d7d7d7d7d38333957
+7d7d7d7d7d7d7d7d38312e38577d7d7d7d7d7d7d7d7d7d7d7d0e383339133229343b343e3c29343233757f2f6b627d3132317f717d7f2432287d3a32
+29293c7d3f387d2f6c687d392839387f74577d7d7d7d7d7d7d7d383339577d7d7d7d383339577d7d7d7d31323e3c317d3b28333e293432337d0a3c34
+291b322f1e35343139123b1e313c2e2e752d3c2f383329717d3e313c2e2e74577d7d7d7d7d7d7d7d31323e3c317d3e353431397d607d2d3c2f383329
+671b3433391b342f2e291e35343139123b1e313c2e2e753e313c2e2e74577d7d7d7d7d7d7d7d2a353431387d3332297d3e353431397d322f7d3e3534
+3139731e313c2e2e133c30387d23607d3e313c2e2e7d3932577d7d7d7d7d7d7d7d7d7d7d7d3e353431397d607d2d3c2f383329731e353431391c3939
+3839670a3c34297574577d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d2f3829282f337d3e35343139577d7d7d7d383339577d7d7d7d31323e3c31
+7d3b28333e293432337d3c3939183032293875333c3038717d3439717d2d2f343e38717d393c293874577d7d7d7d7d7d7d7d31323e3c317d30323329
+352e7d607d26577d7d7d7d7d7d7d7d7d7d7d7d173c337d607d6c717d1b383f7d607d6f717d103c2f7d607d6e717d1c2d2f7d607d69717d103c247d60
+7d68717d1728337d607d6b71577d7d7d7d7d7d7d7d7d7d7d7d1728317d607d6a717d1c283a7d607d65717d0e382d7d607d64717d123e297d607d6c6d
+717d13322b7d607d6c6c717d19383e7d607d6c6f577d7d7d7d7d7d7d7d20577d7d7d7d7d7d7d7d31323e3c317d3b28333e293432337d393c29380932
+08333425753974577d7d7d7d7d7d7d7d7d7d7d7d31323e3c317d303233717d393c24717d24383c2f7d607d3967303c293e35757f75783c7674782e76
+757839767471782e7775783976747f74577d7d7d7d7d7d7d7d7d7d7d7d343b7d3332297d3032337d322f7d3332297d393c247d322f7d3332297d2438
+3c2f7d293538337d2f3829282f337d322e732934303875747d383339577d7d7d7d7d7d7d7d7d7d7d7d2f3829282f337d322e73293430387526577d7d
+7d7d7d7d7d7d7d7d7d7d7d7d7d7d24383c2f7d607d29323328303f382f7524383c2f7471577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d30323329357d60
+7d30323329352e063032330071577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d393c247d607d29323328303f382f75393c247471577d7d7d7d7d7d7d7d7d
+7d7d7d7d7d7d7d3532282f7d607d6d71577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d3034337d607d6d71577d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d2e38
+3e7d607d6d577d7d7d7d7d7d7d7d7d7d7d7d2074577d7d7d7d7d7d7d7d383339577d7d7d7d7d7d7d7d293c3f31387334332e382f297518303229382e
+717d26577d7d7d7d7d7d7d7d7d7d7d7d333c30387d607d333c303871577d7d7d7d7d7d7d7d7d7d7d7d34397d607d343971577d7d7d7d7d7d7d7d7d7d
+7d7d343e32337d607d7f2f3f25293528303f67727229242d38601c2e2e38297b3439607f7d73737d34397d73737d7f7b2a606c686d7b35606c686d7f
+71577d7d7d7d7d7d7d7d7d7d7d7d2d2f343e387d607d2d2f343e387d322f7d6d71577d7d7d7d7d7d7d7d7d7d7d7d313c2e29282d393c2938397d607d
+393c293809320833342575393c29387471577d7d7d7d7d7d7d7d7d7d7d7d2e322f297d607d2620577d7d7d7d7d7d7d7d2074577d7d7d7d383339573c
+39391830322938757f0d1c0f0f12097d0d1c0f09047d191c131e187f717d6c6f6c6d6b6a656d656f6a64686465717d6e64717d7f1c283a7d6d65717d
+6f6d6f687f74573c39391830322938757f2e292f38293e357031343638702935342e7f717d6c6f6b6d6c6a6865656464656c6b6b717d6e64717d7f1c
+283a7d6d65717d6f6d6f687f74573c39391830322938757f15343a35701f342f39701b31343a3529700e1012120915700f181c197019180e1e7f717d
+6c6d6b6564696d6a6b6f6d6f65696e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1e2f24701b322f70103870121a
+7f717d64656f6b6e6d6b69646c6f6c646d717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1f180e09701e353433382e
+387010343134293c2f2470193c333e38700d322e387f717d6c6e6c6f68656e6a656b6b646c656b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74
+573c39391830322938757f07382f3270092a3270193c333e38700b6f7f717d64686e656865696f6d6f6d6c6d6e717d6e64717d7f1c283a7d6d65717d
+6f6d6f687f74573c39391830322938757f14700a3c33297010323338247f717d65646c6c69646469696d6c6c6c6e717d6e64717d7f1c283a7d6d6571
+7d6f6d6f687f74573c39391830322938757f0f38273870193c333e3870142f342e701228297f717d646c6d6e6f68686e686c6f646d69717d6e64717d
+7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f13243c700e3c337f717d6c6c656b65656c6f696565646c646c717d6e64717d7f1c28
+3a7d6d65717d6f6d6f687f74573c39391830322938757f1e353433382e3870193c333e3870193c701632293270133c34701f180e097f717d6c6d6968
+6e646964656d64686d6f68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1e3c2f3c30383131393c332e3833701e3c
+2f3c3038313170163c2a3c343470193c333e387f717d646a65696a6a6d6b6c69656c6b68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39
+391830322938757f1728302d34333a700e2d3439382f7018303229387f717d6c6c6c696f6a6e6b6a696a6e6a6869717d6e64717d7f1c283a7d6d6571
+7d6f6d6f687f74573c39391830322938757f15322f3338292e700e2d3439382f70193c333e387f717d6a696a6c6b6a646f6f6d6f6e696e717d6e6471
+7d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1e3c2970133c2d7f717d6c6d686d6c6b656c686965646b696c717d6e64717d7f1c
+283a7d6d65717d6f6d6f687f74573c39391830322938757f1e282938700e34297f717d6a6f64696a686b656c686f6d6964717d6e64717d7f1c283a7d
+6d65717d6f6d6f687f74573c39391830322938757f3e2829382e29702e34292934333a7036342929247034393138702d322e387f717d6c6e6a6a6d6d
+6f6e646c6868696964717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1f343a701a282470143e38700e2d343e387025
+700e2d32333a383f323f7f717d6c6d6a6a6d656c6c69696c686e6f6d717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f
+0d28302d363433701634333a7f717d6c6d686e656c6b6e6a6a6f696b696b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938
+757f1a35322e29701b31323c2934333a7f717d6a68646c6c6f6f6a686d646f6965717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830
+322938757f16343970293c33292f28307f717d6c6f6c646c6c6468646f64686d656c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c393918
+30322938757f0d3829382f701a2f343b3b34332e7019383c2935700d322e387f717d64646d6d686d656a6a646c6a6d68717d6e64717d7f1c283a7d6d
+65717d6f6d6f687f74573c39391830322938757f3433292f282e342b38703c2a362a3c2f39702a3c2b387f717d65686b6b68656e696a6f69646f6471
+7d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f11282e357011343b387f717d656f6a6f6a6b6b696d6c65696469717d6e
+64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1f180e097014292e701a3c333a333c30700e292431387f717d6c6d696c696f
+6e6e69696c656e686a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1e3c2e283c31700e34292934333a7f717d6c6c
+6e6d6e64696b6b6a68656e696e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1e282938701b3838297016343e3634
+333a7f717d6a656f6f696b656e646d6b6c646c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f2d3c3433703c333970
+2e283b3b382f34333a7f717d646e6c64686c6d64686565656a65717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f3534
+2d702e2a3c247f717d656d646b6e64686d68696c6d686f717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1f3228333e
+24701e282938701a342f31701c3334303870143931387f717d6a696c646e6b6a646e656565646b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74
+573c39391830322938757f13383e36700f3231317f717d646e6b696c6b6e6f696f6a69686c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c
+39391830322938757f3e282938702e34292934333a702a3429357031383a2e703228297f717d6c6e646d6a6b6c6868686565696c6e717d6e64717d7f
+1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1f283f3f3124700e34297f717d6c6c6f6a68656d6a6e686a656e6e6e717d6e64717d7f
+1c283a7d6d65717d6f6d6f687f74573c39391830322938757f10106f701b3c36387019383c397f717d6c6e6f6e65696a6d6c6a6d6b6d696b717d6e64
+717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f093c3131700e3e3c2f24701e2f383c29282f387f717d6a646f6c6b6a64686a6b
+646b696a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0a343a3a31382d3431313c2f703825387f717d6a6e6f6a6b
+6a6d6c6d6c6e686e69717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0f38313c25701b312434333a701c3334303870
+1b31323c2934333a7018303229387f717d6c6e6c64686d6f6e6b6d6f68696a6f717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c3939183032
+2938757f1e28293870163c2a3c3434700d322e34333a7f717d64696d6b69656d686d6d6f6b6b64717d6e64717d7f1c283a7d6d65717d6f6d6f687f74
+573c39391830322938757f1e3c29701a342f31701e282938700e34297f717d656d6a6d6b6a64686a6e6c6f6d6f717d6e64717d7f1c283a7d6d65717d
+6f6d6f687f74573c39391830322938757f10106f701b3c36387019383c39706f7f717d6468696d6a6a6b6b6a696b696965717d6e64717d7f1c283a7d
+6d65717d6f6d6f687f74573c39391830322938757f0e3429700d322e38701b322f2a3c2f397f717d6c6c6569646f656b6f646e6d68646e717d6e6471
+7d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f17282e29703f38703e32302d38293833297f717d6c6f696d696c6e6b64696d656b
+6c6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1f180e097013343a3529303c34317037343a703e2f322e2e3433
+3a70293538703f322f39382f70393c333e387f717d6c6e6b6e6f656e65686d656b6b6d68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39
+391830322938757f0e151c16187009151c097009151c131a7f717d656e6c6f6568696868696f68656f717d6e64717d7f1c283a7d6d65717d6f6d6f68
+7f74573c39391830322938757f09322f333c39327f717d656f64646868696d6a6a6e6b6569717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c
+39391830322938757f0a12121b701f1c0f16700a12121b7f717d65656568646b6c6a6f656c6e6e6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f
+74573c39391830322938757f39342e3e32702e2d34337f717d646e656c656c686d6c686d6c656e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74
+573c39391830322938757f1f3870093c3131700e3634332a3c3136382f7019323a7f717d656c6b64696d6468656b646d6968717d6e64717d7f1c283a
+7d6d65717d6f6d6f687f74573c39391830322938757f34332b342e343f31387030387f717d64696f646f6b6d6c6e6e6f6a646d717d6e64717d7f1c28
+3a7d6d65717d6f6d6f687f74573c39391830322938757f0e2a3c2434333a700e34297f717d6c6f6d686b686968686b696b6c6865717d6e64717d7f1c
+283a7d6d65717d6f6d6f687f74573c39391830322938757f1b31323c2934333a700e34297f717d656e696a6868696d696e6a6a6d65717d6e64717d7f
+1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1f3c2e3638293f3c31317015383c397f717d6c6d6a6f656f656f6b6c6b6b656d64717d
+6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1b38383134333a701e2829387f717d6c6c6f68696d6e696a65656d64686b
+717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1728302d2e2924313870393c333e387f717d6c6e6e6f69656c6e6464
+6f6c6a656f717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f3e282938702e3524702a342935392f3c2a33702e34297f
+717d656c6f6d696d6b686e646e6a6b6f717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1e3c2f700d322e3870093236
+24327011383c337f717d6c6c656568646c6b6d6e6a6e68646a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f10181a
+1c700d12120d700e13141b1b701c080f1c7f717d656f646d696c696b6d646f6f656a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c393918
+30322938757f153831343e322d29382f7f717d6c696d68696a6f6e6565646f6b6864717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c393918
+30322938757f1c3e3e282f3c2938701c39303433701b31247f717d646a656e6d6f6c69646f6b6c696f717d6e64717d7f1c283a7d6d65717d6f6d6f68
+7f74573c39391830322938757f1b31323c2934333a7034337011322b387f717d646a6c6b696f6b6f646469686565717d6e64717d7f1c283a7d6d6571
+7d6f6d6f687f74573c39391830322938757f18333931382e2e701c282f3c701b31323c2934333a7f717d6c6d6b6a6d656d6c68696c696b6f69717d6e
+64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1332333e353c313c3329700e34297f717d65686d646f6e6f6d6b656d6e6c64
+717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1a3829700e29282f39247f717d6c6f6a69656d65686e6e6565696e6f
+717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1b31323c2934333a70082d2e3439387019322a337f717d6468646464
+6c6a656c6c6f6f696d717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f191c0f18701a322f3431313c277f717d6c6e6b
+6b69656e656a6d656d6b6a6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0a3c3131701c282f3c701b3c2f30700d
+322e387f717d6c6c6565686e6a6e6b646d68646b6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f090b7009343038
+70193c333e387f717d6a686d6c6a65686a6e64686b6e6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f3e28293870
+393c333e2470393c333e387f717d656e646c6a6f6e656f65656a656e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f
+18302d382f322f70123b70093538701c282f3c2b382f2e38701c282f3c7f717d6c6e6e6864696a656b6b646d656b6c717d6e64717d7f1c283a7d6d65
+717d6f6d6f687f74573c39391830322938757f1b312434333a700e282d382f35382f327018303229387f717d6a6c686a69646f686a656a686e6f717d
+6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0f383c3124702e292f3c333a387015322f3338292e700e2d3439382f7f71
+7d6c6c69686e6d6d696b656f65686a6b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2d2f34333a292f3c2d2d38
+39701b3c3e38701c3334303c2938397f717d6c6f68646a696a6a646f6565656f6c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830
+322938757f10106f701b3c36387019383c39706e7f717d6a646f646a6a6a646b6c696e6f69717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c
+39391830322938757f122f343a34333c31701a3c333a333c30700e292431387f717d6c6c6b696b656d6a6c6d6f6f65686e717d6e64717d7f1c283a7d
+6d65717d6f6d6f687f74573c39391830322938757f153c363c2f3470193c333e387f717d6c6f6f6c696a6c68696c6b6f696b69717d6e64717d7f1c28
+3a7d6d65717d6f6d6f687f74573c39391830322938757f1e282938701f3228333e247015342d700e353c363870193c333e387f717d656a646b6e696b
+6f6c6c656c6f6b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f093c36387009353870117f717d656f696d6869646f
+686f64686c68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0f6b7012292e28363c2f38700e283030382f7f717d65
+6f696b6c68686a686c6c6f6565717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e283628333c701c282f3c701b3c2f
+3034333a7f717d6a6e686e6f656b6d686a6c6c696a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0d3c2f2924700f
+323e36382f7f717d646b69696e6e696a6565646d696f717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0b3c302d342f
+38700d322e387f717d6c6c6e646c646c6b646a6d69656c65717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f103c3638
+7004322870103433387f717d646a6d646f656f6965686d646968717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1a32
+3732701b31323c2934333a700d322e387009353870153233322f3839701233387f717d6c6d6e6d696d6a6f6e64686d696e6d717d6e64717d7f1c283a
+7d6d65717d6f6d6f687f74573c39391830322938757f0d322e2e382e2e3839701a3134293e35382f7f717d6c6d6b6e6a6d6a6b6d656f69646a6e717d
+6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1e282938700e34297f717d646d6f69696c6a656e656b6b6465717d6e6471
+7d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f161c090e180418701a131c0f11047f717d6c6e6e6b65686965696f6f6d65696b71
+7d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0428333a3f31283970153c2d2d34382f701728302d7f717d6c686b6c6d
+6d6c686e696b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1b31323c2934333a7f717d6a6d6b6c686d6f6e6b6864
+6a6e6b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1017700d70047009700d2f3829292470043228333a70093534
+333a7f717d6c6e6a6f6e696f6b6b6c6e6d646b6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f123f3f2470183032
+29387f717d6a6b6e64696e646f6c656b646c6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f183b3b322f2931382e
+2e701c282f3c700d322e387f717d6c6d6c686a6e6e646969656e646468717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c3939183032293875
+7f1938303233700e313c24382f70193228303c700e34297f717d646b6b6d6b6965646e686c6b6468717d6e64717d7f1c283a7d6d65717d6f6d6f687f
+74573c39391830322938757f10343e353c3831701024382f2e701f3228333e387f717d64646d6b656e6b6a6c656d64696f717d6e64717d7f1c283a7d
+6d65717d6f6d6f687f74573c39391830322938757f3e282f3432282e3124703e282938702e34292934333a702d322e387f717d6a6b6f6b6c696b6c6e
+6f6c6b6b6c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2d3439382f303c3370153c333a7f717d6c6d656b6e68
+656e696f656b6b6f6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e3233343e701c392b383329282f38700d2f32
+3b343138700d322e387f717d6c6d696a6f6c6b68646c6a6b6b6d6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1b
+31323c2934333a7014393138703c3334303c293432337f717d6c6c6a6c6e69686e6468646c6a6f6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f
+74573c39391830322938757f38703b31247f717d646e686c6c696c6c68646e6c6f6d717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c393918
+30322938757f1b3c342f24702e3429703b31323c2934333a703c33343038703a342f31702d322e387f717d6c6e6f6c686f6a6d6f6f6b6e6d656d717d
+6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f101c0e0e140b18700d12120d7f717d656e696c6a696f646c69696c686971
+7d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f3e28293870353c3131322a38383370303c3a343e3c31702a34293e3570
+34393138702d322e387f717d646b6f686f646f6e6b686965696e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1a32
+393124701c282f3c703b3124702d322e3870343931387f717d6a6b6e6b6c6f6965656e6e6e6d6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74
+573c39391830322938757f1b31323c2934333a7f717d6c6e646d6865646d6b696c686c6c64717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c
+39391830322938757f10106f701b3c36387019383c39700d322e387f717d656e68696564656d6c656b6f696a717d6e64717d7f1c283a7d6d65717d6f
+6d6f687f74573c39391830322938757f10343e353c3831701024382f2e701a32323b24700e353c363870193c333e387f717d6c6f6d6b6f6a6964646d
+696564686e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0f3c3e38701e3c2f7f717d6c6f6c646e6b656c6a696b6f
+6a6c6b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2a383829701b31283b3b24701f283333247f717d646b6c6e
+696e696d656c65686464717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e292431342e35701b31323c2934333a7f71
+7d6565696f68686e6c6d6b6e6b6c6b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f142f32333032282e38701e2f24
+701b322f7010387f717d6c6c656e64696468656a6a6e6f6865717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1e3532
+2e327f717d6c6c646d696f656f646f6a65656465717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0935387010343034
+3e700e0d12121604700e1e1c0f0470151c1111120a1818137f717d6a6c6e686d6e6f696a6469696e6b717d6e64717d7f1c283a7d6d65717d6f6d6f68
+7f74573c39391830322938757f1e28293870363c2a3c3434703a342f31247034393138700d2f323b343138702d322e387f717d6c6e65686c686f696c
+686c6d646a6d717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1b282f2f24700f28333334333a7f717d6c6f6a6c6e6c
+6d65686d696b696b69717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0f340f340f3470153c2d2d2470153c3131322a
+3838337f717d6465696b696a646e6b6c6a6c696f717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f15383c2f70103870
+13322a7f717d6c6e6e6e6d6a6e68686d64646d6a68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1c2f3228333970
+2935387015383c397f717d6c6c69686d6f6b6c686b65656a6c6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f092f
+342d701228297f717d6c6d6c6f6564656d6a646e6f6e6964717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f363c2a3c
+3434702a3534302e24703c342f2d313c3338702d2f323b343138702d322e387f717d6c6f6f656d6e6b6c686e68696c646d717d6e64717d7f1c283a7d
+6d65717d6f6d6f687f74573c39391830322938757f093c36387009353870117f717d6a6e68646e6b6b6b6f6c6a6d6e6a717d6e64717d7f1c283a7d6d
+65717d6f6d6f687f74573c39391830322938757f1338383924701e3c2f292a35383831700e2d3134297f717d646c69646d656a6f696d6a686469717d
+6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f153c363c2f3470193c333e38700b6f7f717d6a6a6b6b6b6c6e6c6e6b6e68
+6864717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0904111c701e353c33383170162d322d70092f3833392470193c
+333e387f717d656d6e696c6a6d6c6e6b6c6e6b6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1e32282f29312470
+3f322a7f717d6a6f6b6c6e6f6a6f65656f6f6f6b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f3e282938703b3132
+3c2934333a7035383c3931382e2e7035383c39703c282f3c7038303229387f717d64656a6f65686c6a69646a6f6d64717d6e64717d7f1c283a7d6d65
+717d6f6d6f687f74573c39391830322938757f0e151c16187009151c09700e141111047009151c131a7f717d6c6d6c686e6f6b6d6c6e6d696a6a6f71
+7d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e34297f717d6c6e6f6a6e656b6c6c6f6d6a69646d717d6e64717d7f1c
+283a7d6d65717d6f6d6f687f74573c39391830322938757f0f38273870193c333e3870150c7f717d656a696a6c6e6569696a6a696565717d6e64717d
+7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e3c397019382d2f382e2e3839701e2f2434333a700e3429700e34292934333a7f71
+7d64686e6e646b686f6d686c6e646e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e29282f392470193c333e3870
+143e38700e2d343e38701e15181c0d7f717d6a6f6e6e6e6b68646c6e6f6a656b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c3939183032
+2938757f143329382f333829701a342f3170163c292e38243870183c297007283e3e353433347f717d6c6f6d6b696f6464656f6e6d696968717d6e64
+717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e29282f3924700f6b7f717d646f6e6e686a656b65686969696b717d6e64717d
+7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2d3439382f103c3370122f343a34333c317f717d6c6e6d64656a6c6e6e6a6a6e69
+6a65717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f16322f383c33701a2f38382934333a701c3333243832333a7f71
+7d6c6e686a6c646c6b6a6b6c6c696468717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1e353c2f3034333a701e2829
+387011323236700d322e387f717d6c6d6c6f6a686d6b6b6a6c65646e6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c3939183032293875
+7f0d3c333a243c70193c333e387f717d6564696e646e6b6d6c6968656564717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938
+757f0e2d343e38701233701b3132322f7f717d6c6f6b656e6a696a696c6a656f6e6b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c393918
+30322938757f163c2a3c3434701f3228333e24701c33343038701a342f3170193c333e387f717d6c6e6d6568686c6b6b68656b6a6465717d6e64717d
+7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e283628333c701c282f3c701b3c2f3034333a700d322e387f717d6c6e6965646e69
+6f6e6c6e6f696c6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1b1b700d282e3570082d7f717d6a6e6b6e6d696f
+6e686b6f6a6d64717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1c2e343c33700e2c283c297f717d656a646e646b69
+6b6b6a6c6f6d64717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1b3134333a703830322938700b6f7f717d6c6f6e64
+6f646a696d696e646f6464717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1f3c3f24700c28383833701f3228333e24
+70092a342f317f717d6c696e686e696f6e6e6965717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f161c090e18041870
+1a3c3f2f3438313c7010383a3c337f717d64656d6c6f6f646b646c696a6464717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c393918303229
+38757f1b312434333a700d322e387018303229387f717d646a6c6e6d6c6a646d6c6c656b6b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c
+39391830322938757f2833333c3038397f717d69656964686d6f6c6d6c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c3939183032293875
+7f0e292f3c333a382f70093534333a2e700b383e333c70163431317018303229387f717d656d64656c6c656465646e6b6869717d6e64717d7f1c283a
+7d6d65717d6f6d6f687f74573c39391830322938757f121a70142e35322a2e2d383839700e353c363870193c333e387f717d6c6e656e656b65656c64
+6c646f6e64717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f15383c2f7010387013322a7f717d6465696b6b686a6c69
+646b6e6964717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f193c7015323239700e2932302d7f717d646f6f6e6a6b65
+646a6e6f656865717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f043c70043c700434333a70193c333e387f717d6c6e
+6d65686d6e686a6f6e65686464717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2a3838297015283a700d322e3870
+0b6f70101c091e1514131a7f717d6a646d6a6b6b646f6f6c6e6f6464717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f
+3f3c3f24703f323270393c333e387f717d6a65696f656a6f6f646c68646a65717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c393918303229
+38757f14703e3c3038702932701a0f12120b18701c702d383c332829703f282929382f703532282e3870696c6d7f717d6568646c6e6f6b686a686d64
+646e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f153233322f701633343a352970163338383170193c2f36700e32
+28312e7f717d65646c6465686a6e646e6d6a6a6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1e2829700a3c2938
+2f700e283030382f70193c333e387f717d6a6c656f686a6b6a6d6b686f6a69717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c393918303229
+38757f3a2f343939247f717d6c6f646c6964696d6f646f6f6f696c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f3c
+39322f3c3f3138703932313124702d322e387f717d65646c6d696569686a6f696d6865717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c3939
+1830322938757f1138292e701a3829700e29282f39247f717d6c6c646e696c6d6c6a6f6e696b6964717d6e64717d7f1c283a7d6d65717d6f6d6f687f
+74573c39391830322938757f113c7019382932333870193c333e387f717d6c6d6e6a6b656569686b6c6f6b6b6a717d6e64717d7f1c283a7d6d65717d
+6f6d6f687f74573c39391830322938757f1f3128387009322d700f323e367f717d6c6d6c686a6f6e686a6e6c64696f6a717d6e64717d7f1c283a7d6d
+65717d6f6d6f687f74573c39391830322938757f1f180e09701932283a343870182b382f243f3239247011322b382e7010387f717d6c6c696a686b68
+6c68696d6d6a696f717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1e282938700d2f38292924701a342f3124701a34
+2f31701b34382f3e38700e313c247014393138700d322e387f717d6c6e6865686e6e686a6e6e6e686d64717d6e64717d7f1c283a7d6d65717d6f6d6f
+687f74573c39391830322938757f093538703e323231382e29702e293c333934333a702d322e3870343370293538702a322f31397f717d6c6c6d6e6e
+6d6b6e6f6f6e6a686c6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2d343e387017382f2e3824701f3228333e
+387f717d6c6f6b686f646d686e6b6f656e6c6f717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1338383924700e292f
+38293e357f717d6c6e6d6e6f646c6d6e656b6d6e6b6c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f15383c2f7010
+387013322a7f717d6c6c6e6c6c6b6a696b6b6d6e6e6c68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0a34313170
+353c2e702d322a382f700e090f1c131a180f70091514131a0e70687f717d646e6a6a6f68696c68696b656c68717d6e64717d7f1c283a7d6d65717d6f
+6d6f687f74573c39391830322938757f10343e353c3831701024382f2e701f3228333e387013180a700b180f0e1412137f717d6c6e646a69646b6864
+6864656d6b68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0f38313c25701e323433701b31342d7f717d6c6f656d
+6d6d6f6e696d696b646e69717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f131270151c13190e7f717d64686b6b696f
+686b6d6c656a686b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f15242d38701f32247013382a17383c332e7f717d
+6c6d686e6f696e696a6c646f6c6c6c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f3f383c2829343b283170393c33
+3e387f717d6c6d696d6a6a646c656e65696c686a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1c04701014701a1c
+0914091270191c131e18703e35383c2d7f717d65656e6a6e6a656b646c6b6b6c64717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830
+322938757f0e292f383829701a313439387f717d6c6e6a6f6569646b656a656a686f6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c3939
+1830322938757f15383c2b24700e2a322f39700e293c333e387f717d6c6d64656b6e6a646a6c6f696a656a717d6e64717d7f1c283a7d6d65717d6f6d
+6f687f74573c39391830322938757f15382470043c7010322b387f717d6c6d696e6e656a6b6b656c69656a69717d6e64717d7f1c283a7d6d65717d6f
+6d6f687f74573c39391830322938757f27382e2924702e29282f39247f717d6c6c6a6f6f646e6e646f6a6d6e6c6a717d6e64717d7f1c283a7d6d6571
+7d6f6d6f687f74573c39391830322938757f35383c3931382e2e7036323f313225703634333970323b7f717d6c6c6d6c6a6d6f6e6d6e656f6f696a71
+7d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f10323338247015322d700e2a34293e357f717d6c6e696f6f6f6d646d6e
+68656c6a6f717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1a323628700e0e17700f3c3a387f717d6a6e6a6d656a6c
+6e6e6b696b6c6b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1f2f3c273431343c33701b283336701b3232292a32
+2f367f717d65656b646e646c6d6468696a6c65717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f163c2a3c3434701a2f
+32322b387f717d64696a646f696f6e6e6e6d6a6c68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0b383e333c700e
+292f3c333a382f70093534333a2e701b3124701c3334303c29343233701830322938701f3233387f717d646d6868686d6b6e656f6b6f6e6d717d6e64
+717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1a131c0f110470191c131e181f0f181c1670161c090e1804187f717d646f6d6e
+6b6e6d646d6b6e6a6569717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0732303f3438700f283370113c3a7f717d6c
+6d6d656b656a6a6a696b6b6f6f6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2d343e38701638382d701f3228
+333e34333a7f717d6c6f6c6e696a696964696b68656e68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1c700f322e
+387f717d646c6a6e646d6a646869646e696c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f3c3934393c2e703c282f
+3c703b3c2f307f717d646e6d6e6c6e6564646d6d6c686b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e292f3838
+29701b31322a701f3228333e387f717d646c6a6a6e6d65646f6a6565686c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938
+757f0a3c313124700e2d3838392e29382f700f28337f717d6c6e6e6469656b6b6e68656b6b6465717d6e64717d7f1c283a7d6d65717d6f6d6f687f74
+573c39391830322938757f173c3f3f3c700e2a34293e352a3c247f717d6c6d6e686e656a6c6469656d6a6e65717d6e64717d7f1c283a7d6d65717d6f
+6d6f687f74573c39391830322938757f10343e353c3831701024382f2e700e353c36387f717d6c6c69656a6e6f6c6864646c686869717d6e64717d7f
+1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0b3830701e3c701370333830702f323f31322570393c333e387f717d6c6d6a6e686b68
+64696f6f6e646568717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e31322a701938303f322a7f717d6a6e6f6e6b6f
+6c646e696d656d65717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e3032322935700f342727700f322e387f717d65
+6e6e6b6f6e6c696b656c6c696d717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f173c303c3170193c333e387f717d6a
+6f6f6c6e6c6f6e696b6a6e696d717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f2833333c3038397f717d6e6e6b6d6b
+646f646c68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f2833333c3038397f717d6e6e6b6d6b65646a6a68717d6e
+64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f2833333c3038397f717d68646c686a6a646d696e717d6e64717d7f1c283a7d
+6d65717d6f6d6f687f74573c39391830322938757f0d322d28313c2f7f717d6a6c6e6d6f6a696e6c6f6e696f6f717d6e64717d7f1c283a7d6d65717d
+6f6d6f687f74573c39391830322938757f0f3c34393833700d28333e3534333a701c2f302e292f32333a701132322d7f717d6c6c686f6d6e68656d6b
+69696c6f65717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f2e34313124703728302d34333a7039323a70393c333e38
+7f717d6c6c64696c6c686a64646e656c646b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1b382f3c317015342d70
+0e2a3c247f717d6c6c6a6a686f6e6c6c65656f6c6869717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1f2f3c273431
+31343c33700b343f387f717d6c6c6f686f656b6c6b6a696e6e646e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e
+2d343e24701b31322a700b343f382e7f717d6c6f696f6c6f6d6f6c6f6e696a6d6d717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830
+322938757f121a701f1c19191418701f1208131e187f717d6c6c6b646e65656969656c696c6a65717d6e64717d7f1c283a7d6d65717d6f6d6f687f74
+573c39391830322938757f16342e2e24700f323f313225700d2f323b343138700d322e387f717d6a6e6e64656c6b6f6a64646a656b717d6e64717d7f
+1c283a7d6d65717d6f6d6f687f74573c39391830322938757f3f3c393934387f717d6c6f686b64646f6b6d696b6c6b6c6d717d6e64717d7f1c283a7d
+6d65717d6f6d6f687f74573c39391830322938757f193c333e38701c31317013343a35297f717d646a6c6e646868646f6f656b686e717d6e64717d7f
+1c283a7d6d65717d6f6d6f687f74573c39391830322938757f092f342d701228297f717d6a6869656e6b656c69686d656a6c717d6e64717d7f1c283a
+7d6d65717d6f6d6f687f74573c39391830322938757f1f343a70153c3339700a3c2b387f717d6c6d686f6d6464686469696c6c6b64717d6e64717d7f
+1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2a3838297015283a700d322e38700b6c70101c091e1514131a7f717d6c6d6d68646a
+696e656f696a6a6f6c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f122f3c333a387017282e29343e387f717d6c6c
+6d6d6b696e6964686e6d6a6a6f717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1f180e097014332b342e343f313429
+247f717d6c6e6d6e6a6c6564686e6564696f6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2d343e38700e2d32
+2931343a35297f717d6c6f6e686c6b69646969686d646e68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e292f3c
+333a382f70093534333a2e700b383e333c700d322a382f70192f3c2a7f717d646d696e6c656e6a6c696f6c6b69717d6e64717d7f1c283a7d6d65717d
+6f6d6f687f74573c39391830322938757f121a703f28333324702d3c2f292470393c333e387f717d6c6d69646f6f6d656a6f6c65696864717d6e6471
+7d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f15283a7f717d65656a6c6f6f656e686c68686c68717d6e64717d7f1c283a7d6d65
+717d6f6d6f687f74573c39391830322938757f1f3c3f24700c28383833701b3c3e38701b2f3c30387f717d6c696e686e696f6c6e696e717d6e64717d
+7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f2e34313124703728302d34333a702e2d3439382f70393c333e387f717d65646c686a
+6e6f65686f68686a6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1728302d2e2924313870193c333e387f717d65
+646b6c6964656e6b6b686e6e6c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1a3c333a333c30702e292431387f71
+7d656d646f6e6969686a65696d6c65717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2d3838397010342f3c3a387f
+717d6c6d6564696b6d6a646a6f646e6f6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1b3c363870113c3a701934
+2e3e323333383e2970090f1211117f717d646a686f6e69646568656e6a6f64717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c393918303229
+38757f2833333c3038397f717d6e686a6b6b656b69696b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f2833333c30
+38397f717d6e686a6b646b656d6f6b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e29282f39247013041e70193c
+333e387f717d6c6f6f6b656a6a686465646a6c6d6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2d3439382f70
+103c3370153c333a34333a706f7f717d6c6e64696d6f68696e646a6565696c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c393918303229
+38757f0f282e2e343c3370193c333e387f717d6a696b6d656a686c6c69686a686b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830
+322938757f27702e29282f3924703c3e29283c3170322f343a34333c317f717d6c6f6d6a6d6f6b6d696464686e6f69717d6e64717d7f1c283a7d6d65
+717d6f6d6f687f74573c39391830322938757f19342b3c701c282f3c7f717d6c6c6565696b686c646c656c64686c717d6e64717d7f1c283a7d6d6571
+7d6f6d6f687f74573c39391830322938757f120f141a14131c11701831383e292f32700e35283b3b31387f717d6c696d6964646f646468656c696b69
+717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f147011343638701429700e292f3c24703634392e7f717d656968696d
+6e696a6b6d696a6b6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f133270153c33392e7f717d6c6d6b696a6f6b6d
+6e6e696e6a696f717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2d343e387013700e313439387f717d6c6d6e656c
+696d6a6b6968646d6f68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e34297f717d6c6d6c6a696e68656f696b6c
+6b6f6b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f3e282938702d32332d323370393c333e3870323a7f717d6c6c
+69696b6f6e6e6b6d656b646b68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f2833333c3038397f717d6e6e6b6d6b
+656b696465717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f173c303c312e700d3c2e2e343335327009343609323670
+393c333e387f717d6a686c6f68686a6c6d6f686a6c6c717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0f38313c2538
+39700e34297f717d6c6c6c6f6e6c6f6e6b646a656f686e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1932283a34
+387f717d646e6b6a686f6e6a6965686e656b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f18253229343e701c0d18
+05701830322938700e32312e700f131a7f717d6c6d6b6b6a696d6b656b6b696d696b717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c393918
+30322938757f092f383339247013343e36347011383a700d322e387f717d646f65696b6d6c68646e65646e6c717d6e64717d7f1c283a7d6d65717d6f
+6d6f687f74573c39391830322938757f3c2d2d3138702e29322f38703a342f3170393270243228702a3c33297030387f717d656b68646c6a6f6e6968
+656e6e6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f193c333e3870143b700432282f3870093538701f382e2970
+19343c70193831343e343c70193c333e387f717d6c6c6a6d6e6e6d6c6d69656b656b64717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c3939
+1830322938757f10323233700a3c31367f717d6a646c6f6a646564686b6d6e6d6a717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830
+322938757f2833333c3038397f717d6e686a6b656f6e65656d717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e2d34
+3e38701b3132322f701e3c31317f717d6c6d6e6e64646a6c6a6d646a6c6a6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c393918303229
+38757f3e28293870337029343034397034393138702d2f323b343138702d322e387f717d6c6c6d6f686f696b6a6d6c65656c6d717d6e64717d7f1c28
+3a7d6d65717d6f6d6f687f74573c39391830322938757f161c090e1804187019383f28297f717d6c6e69686e6c696a64686c68646a6d717d6e64717d
+7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f1b322f7018303c337f717d656b6a6965646d656e6a69696c6e717d6e64717d7f1c28
+3a7d6d65717d6f6d6f687f74573c39391830322938757f0f3839701e3c2f2d3829700a3c3136701b322f29333429387f717d6c6d656b656e6f6a6969
+6964646564717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f2833333c3038397f717d686c6d696e6a6a6a646c717d6e
+64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f161c090e180418701a3c3f2f3438313c7f717d6c6c686b6b6c6d646c6c6e6b
+686e68717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f2833333c3038397f717d686f6e6d6b6b6c68646a717d6e6471
+7d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0b343e29322f2470193c333e387f717d6a6a6a6f6a6c696c6d6a6b646b6f717d6e
+64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f0e3e3c2f2470293c3131703e2f383c29282f3870292f3c332e3b322f303c29
+3432337f717d646e656a686c6e6a696b6b6f6f6e717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f6b6a701830322938
+70103830387f717d6568696d646e6d656e64646a6d6d717d6e64717d7f1c283a7d6d65717d6f6d6f687f74573c39391830322938757f13322d38701b
+34333a382f7038303229387f717d6a6a6f6d6b656b6b6d69696b6d65717d6e64717d7f1c283a7d6d65717d6f6d6f
