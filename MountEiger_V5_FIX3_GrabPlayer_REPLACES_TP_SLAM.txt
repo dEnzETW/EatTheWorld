@@ -5169,7 +5169,7 @@ LocalPlayer.CharacterAdded:Connect(function()
 end)
 
 -- ================================================================
--- dEnzCreator | RANDOM ESCAPE (Other)
+-- dEnzCreator | EVADE (Other)
 -- V2 adjustment: proximity trigger reduced from 12 studs to 0.5 stud per user request.
 -- Automatically relocates the local character when any other player
 -- gets close. Client-side movement is best-effort; server authority may
@@ -5251,7 +5251,7 @@ local function randomEscapeStep()
         currentCharacter:PivotTo(CFrame.new(destination) * rotation)
     end)
     if not ok then
-        warn("[dEnzCreator Random Escape] Teleport attempt failed: " .. tostring(err))
+        warn("[dEnzCreator Evade] Teleport attempt failed: " .. tostring(err))
     end
     randomEscapeBusy = false
 end
@@ -5270,19 +5270,16 @@ local function setRandomEscapeEnabled(enabled)
         randomEscapeConnection = RunService.Heartbeat:Connect(function()
             local ok, err = pcall(randomEscapeStep)
             if not ok then
-                warn("[dEnzCreator Random Escape] Worker error: " .. tostring(err))
+                warn("[dEnzCreator Evade] Worker error: " .. tostring(err))
             end
         end)
-        Message("Random Escape", "ON — avoiding nearby players", 3)
+        Message("Evade", "ON — avoiding nearby players", 3)
     else
-        Message("Random Escape", "OFF", 3)
+        Message("Evade", "OFF", 3)
     end
 end
 
 local otherSection = mainUI:NewSection("Other")
-otherSection:CreateToggle("Random Escape", function(enabled)
-    setRandomEscapeEnabled(enabled)
-end)
 otherSection:CreateToggle("Platform", function(enabled)
     setPlatformEnabled(enabled)
 end)
@@ -5342,6 +5339,9 @@ otherSection:CreateToggle("TP Grab", function(enabled)
             break
         end
     end
+end)
+otherSection:CreateToggle("Evade", function(enabled)
+    setRandomEscapeEnabled(enabled)
 end)
 LocalPlayer.CharacterAdded:Connect(function(newCharacter)
     task.wait(0.5)
@@ -5440,7 +5440,7 @@ local function dEnzCreatorShutdownPreviousInstance()
     if type(clearFlightForces) == "function" then attempt("Flight forces", clearFlightForces) end
 
     if randomEscapeConnection then
-        attempt("Random Escape", function()
+        attempt("Evade", function()
             randomEscapeConnection:Disconnect()
             randomEscapeConnection = nil
         end)
