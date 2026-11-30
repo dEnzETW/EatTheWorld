@@ -3145,18 +3145,19 @@ local function CreateGrabPlayerUI()
     }, gui)
     round(floatingOuterRing, 28)
     make("UIStroke", {
-        Color = grabPurple, Thickness = 2, Transparency = 0.08,
+        Color = grabPurple, Thickness = 2, Transparency = 0.02,
     }, floatingOuterRing)
 
+    -- Dense, flush control: the black disc nearly touches the outer purple ring.
     local floating = make("TextButton", {
         Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
+        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(54, 54),
         BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.30,
         BorderSizePixel = 0, Text = "🖕",
-        TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.GothamBlack,
-        TextSize = 43, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
+        TextColor3 = Color3.fromRGB(192, 192, 202), Font = Enum.Font.GothamBlack,
+        TextSize = 50, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
     }, floatingOuterRing)
-    round(floating, 25)
+    round(floating, 27)
     make("UIStroke", {
         Color = grabPurple, Thickness = 2, Transparency = 0,
     }, floating)
