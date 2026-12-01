@@ -5366,16 +5366,6 @@ LocalPlayer.CharacterAdded:Connect(function()
     end
 end)
 
-local otherSection = mainUI:NewSection("Other")
-otherSection:CreateToggle("Platform", function(enabled)
-    setPlatformEnabled(enabled)
-end)
-otherSection:CreateToggle("Platform Safety", function(enabled)
-    setPlatformSafetyEnabled(enabled)
-end)
-otherSection:CreateToggle("SkyWalk", function(enabled)
-    setSkyWalkEnabled(enabled)
-end)
 -- GROUNDWALK (GELUT V13): integrated into MountEiger's existing Other section.
 -- Keeps the tested GELUT behavior: save origin, teleport +4000 studs,
 -- create a transparent 250000 x 10 x 250000 local platform, normal Humanoid movement,
@@ -5527,8 +5517,15 @@ LocalPlayer.CharacterAdded:Connect(function()
 end)
 
 local otherSection = mainUI:NewSection("Other")
+-- Original Platform retained; Platform Safety is an independent add-on.
 otherSection:CreateToggle("Platform", function(enabled)
     setPlatformEnabled(enabled)
+end)
+otherSection:CreateToggle("Platform Safety", function(enabled)
+    setPlatformSafetyEnabled(enabled)
+end)
+otherSection:CreateToggle("SkyWalk", function(enabled)
+    setSkyWalkEnabled(enabled)
 end)
 otherSection:CreateToggle("GroundWalk", function(enabled)
     setGroundWalkEnabled(enabled)
