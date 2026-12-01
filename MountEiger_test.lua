@@ -5217,9 +5217,9 @@ end)
 
 
 -- SKYWALK (GELUT V13): integrated into MountEiger's existing Other section.
--- Keeps the tested GELUT behavior: save origin, teleport +4000 studs,
--- create a transparent 250000 x 10 x 250000 local platform, normal Humanoid movement,
--- and restore the saved pivot when switched OFF.
+-- GroundWalk lock mode: save origin, teleport 4000 studs downward, freeze in place,
+-- create a transparent 250000 x 10 x 250000 local platform, and restore the saved pivot
+-- (unlocking the character) when switched OFF.
 local SKY_TELEPORT_HEIGHT = 4000
 local skyWalkEnabled = false
 local skyWalkSavedPivot = nil
@@ -5376,6 +5376,7 @@ local groundWalkSavedPivot = nil
 local groundWalkSavedPosition = nil
 local groundWalkPlatform = nil
 local groundWalkHeartbeat = nil
+local groundWalkRootWasAnchored = nil
 
 local function groundWalkClearObjects()
     if groundWalkHeartbeat then
@@ -5397,14 +5398,20 @@ local function groundWalkStop()
     local character = LocalPlayer.Character
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 
-    -- Return to the exact activation transform, matching GELUT V13.
+    -- Unlock the character first, then return to the exact activation transform.
     if character and groundWalkSavedPivot then
         pcall(function()
-            character:PivotTo(groundWalkSavedPivot)
             local root = character:FindFirstChild("HumanoidRootPart")
             if root then
+                root.Anchored = false
                 root.AssemblyLinearVelocity = Vector3.zero
                 root.AssemblyAngularVelocity = Vector3.zero
+            end
+
+            character:PivotTo(groundWalkSavedPivot)
+
+            if root and groundWalkRootWasAnchored ~= nil then
+                root.Anchored = groundWalkRootWasAnchored
             end
         end)
     end
@@ -5416,6 +5423,7 @@ local function groundWalkStop()
 
     groundWalkSavedPivot = nil
     groundWalkSavedPosition = nil
+    groundWalkRootWasAnchored = nil
 end
 
 local function groundWalkStart()
@@ -5431,6 +5439,7 @@ local function groundWalkStart()
     groundWalkClearObjects()
     groundWalkSavedPivot = character:GetPivot()
     groundWalkSavedPosition = root.Position
+    groundWalkRootWasAnchored = root.Anchored
 
     local targetPivot = groundWalkSavedPivot + Vector3.new(0, -GROUND_TELEPORT_DEPTH, 0)
     local ok = pcall(function()
@@ -5440,6 +5449,7 @@ local function groundWalkStart()
     if not ok then
         groundWalkSavedPivot = nil
         groundWalkSavedPosition = nil
+        groundWalkRootWasAnchored = nil
         return false
     end
 
@@ -5470,13 +5480,13 @@ local function groundWalkStart()
     groundWalkPlatform.CastShadow = false
     groundWalkPlatform.Parent = workspace
 
-    -- Keep ordinary Humanoid movement and joystick control; no flight forces.
+    -- Teleport first, then lock the character in place at the -4000-stud position.
+    -- Anchoring HumanoidRootPart freezes the character assembly; no flight forces are used.
     humanoid.PlatformStand = false
-    humanoid.AutoRotate = true
     humanoid.Sit = false
-    humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
     root.AssemblyLinearVelocity = Vector3.zero
     root.AssemblyAngularVelocity = Vector3.zero
+    root.Anchored = true
 
     groundWalkEnabled = true
     groundWalkHeartbeat = RunService.Heartbeat:Connect(function()
