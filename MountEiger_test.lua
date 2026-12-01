@@ -4980,6 +4980,141 @@ LocalPlayer.CharacterAdded:Connect(function()
         task.defer(createBigPlatform)
     end
 end)
+-- dEnzCreator PLATFORM SAFETY | ADD-ON (does not replace the original Platform)
+-- Independent state, object names, toggle, and cleanup from the original Platform.
+local platformSafetyPart = nil
+local platformSafetyHighlight = nil
+local platformSafetyFollowConnection = nil
+local platformSafetyEnabled = config.platformSafetyEnabled == true
+
+local PLATFORM_SAFETY_Y = -500
+local PLATFORM_SAFETY_SIZE = 2500000
+local PLATFORM_SAFETY_THICKNESS = 10
+local PLATFORM_SAFETY_COLOR = Color3.fromRGB(38, 59, 145) -- Royal Blue
+local PLATFORM_SAFETY_TRANSPARENCY = 0.75
+local PLATFORM_SAFETY_AURA = Color3.fromRGB(105, 145, 255)
+
+local function removePlatformSafety()
+    if platformSafetyFollowConnection then
+        pcall(function()
+            platformSafetyFollowConnection:Disconnect()
+        end)
+        platformSafetyFollowConnection = nil
+    end
+
+    if platformSafetyPart then
+        pcall(function()
+            platformSafetyPart:Destroy()
+        end)
+        platformSafetyPart = nil
+    end
+    platformSafetyHighlight = nil
+end
+
+local function createPlatformSafety()
+    local character = LocalPlayer.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if not root then
+        return false
+    end
+
+    -- Idempotent creation: remove only this add-on's previous instance.
+    removePlatformSafety()
+
+    local part = Instance.new("Part")
+    part.Name = "dEnzCreator_PlatformSafety_AddOn"
+    part.Size = Vector3.new(
+        PLATFORM_SAFETY_SIZE,
+        PLATFORM_SAFETY_THICKNESS,
+        PLATFORM_SAFETY_SIZE
+    )
+    part.Position = Vector3.new(root.Position.X, PLATFORM_SAFETY_Y, root.Position.Z)
+    part.Anchored = true
+    part.CanCollide = true
+    part.CanTouch = false
+    part.CanQuery = false
+    part.CastShadow = false
+    part.Color = PLATFORM_SAFETY_COLOR
+    part.Material = Enum.Material.Neon
+    part.Transparency = PLATFORM_SAFETY_TRANSPARENCY
+    part.Parent = workspace
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "dEnzCreator_PlatformSafetyAura_AddOn"
+    highlight.Adornee = part
+    highlight.FillColor = PLATFORM_SAFETY_AURA
+    highlight.FillTransparency = 0.82
+    highlight.OutlineColor = PLATFORM_SAFETY_AURA
+    highlight.OutlineTransparency = 0.12
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = part
+
+    platformSafetyPart = part
+    platformSafetyHighlight = highlight
+
+    platformSafetyFollowConnection = RunService.Heartbeat:Connect(function()
+        if not platformSafetyEnabled then return end
+
+        local currentCharacter = LocalPlayer.Character
+        local currentRoot = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+        if not currentRoot or not platformSafetyPart or not platformSafetyPart.Parent then
+            return
+        end
+
+        platformSafetyPart.Position = Vector3.new(
+            currentRoot.Position.X,
+            PLATFORM_SAFETY_Y,
+            currentRoot.Position.Z
+        )
+    end)
+
+    return true
+end
+
+local function setPlatformSafetyEnabled(enabled, saveState)
+    platformSafetyEnabled = enabled == true
+
+    if platformSafetyEnabled then
+        if createPlatformSafety() then
+            Message("Platform Safety", "Additional Royal Blue platform enabled", 2)
+        else
+            platformSafetyEnabled = false
+            Message("Platform Safety", "Character is not ready; add-on remains OFF", 3)
+        end
+    else
+        removePlatformSafety()
+        Message("Platform Safety", "Additional platform disabled", 2)
+    end
+
+    config.platformSafetyEnabled = platformSafetyEnabled
+    if saveState ~= false then
+        autoSaveConfig()
+    end
+end
+
+-- Restore this add-on independently after startup and character respawn.
+if platformSafetyEnabled then
+    task.defer(function()
+        local character = LocalPlayer.Character
+        local root = character and character:WaitForChild("HumanoidRootPart", 8)
+        if platformSafetyEnabled and root then
+            createPlatformSafety()
+        end
+    end)
+end
+
+LocalPlayer.CharacterAdded:Connect(function(newCharacter)
+    removePlatformSafety()
+    if platformSafetyEnabled then
+        task.spawn(function()
+            local root = newCharacter:WaitForChild("HumanoidRootPart", 8)
+            if platformSafetyEnabled and root and LocalPlayer.Character == newCharacter then
+                createPlatformSafety()
+            end
+        end)
+    end
+end)
+
 -- RUN SPEED (GELUT): original movement logic, integrated into MountEiger Character panel.
 -- Default 100; accepts any finite non-negative number; no fixed upper cap.
 local runSpeedEnabled = false
@@ -5234,6 +5369,9 @@ end)
 local otherSection = mainUI:NewSection("Other")
 otherSection:CreateToggle("Platform", function(enabled)
     setPlatformEnabled(enabled)
+end)
+otherSection:CreateToggle("Platform Safety", function(enabled)
+    setPlatformSafetyEnabled(enabled)
 end)
 otherSection:CreateToggle("SkyWalk", function(enabled)
     setSkyWalkEnabled(enabled)
@@ -5541,6 +5679,13 @@ local function dEnzCreatorShutdownPreviousInstance()
     end
     if type(skyWalkStop) == "function" then attempt("SkyWalk", skyWalkStop) end
     if type(removeBigPlatform) == "function" then attempt("Platform", removeBigPlatform) end
+    if type(removePlatformSafety) == "function" then
+        attempt("Platform Safety", function()
+            platformSafetyEnabled = false
+            config.platformSafetyEnabled = false
+            removePlatformSafety()
+        end)
+    end
     if type(restoreWallClipParts) == "function" then attempt("Wall Clip restore", restoreWallClipParts) end
     if type(clearFlightForces) == "function" then attempt("Flight forces", clearFlightForces) end
 
