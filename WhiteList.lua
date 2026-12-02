@@ -36,7 +36,8 @@ local WhitelistedUsers = {
     "Guru_Shaoilin",
     "Ohsyel",
     "Syunako52",
-    "ratalos_0"
+    "ratalos_0",
+    "liliS2ilil"
 }
 
 local function notify(title, message, duration)
