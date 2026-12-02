@@ -558,9 +558,10 @@ function UI:NewSection(title)
         btnText.BackgroundTransparency = 1
         btnText.Text = text
         btnText.Font = Enum.Font.GothamMedium
-        btnText.TextSize = 14
+        btnText.TextSize = (#text >= 12) and 12 or 14
         btnText.TextColor3 = Color3.fromRGB(255, 255, 255)
         btnText.TextXAlignment = Enum.TextXAlignment.Center
+        btnText.TextTruncate = Enum.TextTruncate.None
         btnText.Parent = btn
         local toggleState = false
         btn.MouseButton1Click:Connect(function()
@@ -1530,7 +1531,7 @@ addEmote("Sweet-Sit-Pose-Ledge-sitting", 103541659586127, 39, "Aug 08, 2025")
 addEmote("Headless", 118305672904748, 39, "Aug 08, 2025")
 addEmote("R6-Califorina-Girls-Forsaken", 84430246447182, 39, "Aug 08, 2025")
 addEmote("Slow-Run", 75638863960888, 39, "Aug 08, 2025")
-addEmote("Invisible", 101801833201272, 39, "Aug 08, 2025")
+addEmote("Invisibility", 101801833201272, 39, "Aug 08, 2025")
 addEmote("Low-Cortisol", 74477507917814, 39, "Aug 08, 2025")
 addEmote("Cute-kicking-Feet-Sit", 130253041293561, 39, "Aug 08, 2025")
 addEmote("Sleeping-Soundly", 104024961010344, 39, "Aug 08, 2025")
@@ -1747,7 +1748,7 @@ addEmote("i-dle-Good-Thing-Miyeon", 79310701050039, 39, "Aug 08, 2025")
 addEmote("OG-Military-Dance", 79318911527752, 39, "Aug 08, 2025")
 addEmote("Like-Jennie-Dance-from-JENNIE", 92224509275999, 39, "Aug 08, 2025")
 addEmote("Toot-it-up-big-boogie", 90195580843776, 39, "Aug 08, 2025")
-addEmote("Invisible", 128595337792281, 39, "Aug 08, 2025")
+addEmote("Invisibility", 128595337792281, 39, "Aug 08, 2025")
 addEmote("cute-bossy-girl-pose", 135078245258688, 39, "Aug 08, 2025")
 addEmote("Druski-Dance", 120990801438458, 39, "Aug 08, 2025")
 addEmote("Sponge-Dance", 127562928814775, 39, "Aug 08, 2025")
@@ -4425,12 +4426,12 @@ autoSection:CreateToggle("Auto Claim", function(enabled)
         end
     end
 end)
-autoSection:CreateToggle("Move Mode", function(enabled)
+autoSection:CreateToggle("Move Assist", function(enabled)
     farmMoving = enabled
     config.farmMoving = enabled
     autoSaveConfig()
 end)
-autoSection:CreateToggle("Show Map", function(enabled)
+autoSection:CreateToggle("Map Reveal", function(enabled)
     showMap = enabled
     config.showMap = enabled
     autoSaveConfig()
@@ -4732,7 +4733,7 @@ LocalPlayer.CharacterAdded:Connect(function()
 end)
 local invisibilityGui = nil
 local invisibilityConnections = {}
-figureSection:CreateToggle("Invisible", function(enabled)
+figureSection:CreateToggle("Invisibility", function(enabled)
     if enabled then
         local player = game.Players.LocalPlayer
         local character = player.Character or player.CharacterAdded:Wait()
@@ -4831,7 +4832,7 @@ figureSection:CreateToggle("Invisible", function(enabled)
         end)
         invisibilityGui = gui
         invisibilityConnections = connections
-        Message("Invisible", "Feature activated", 2)
+        Message("Invisibility", "Feature activated", 2)
     else
         if invisibilityGui then
             invisibilityGui:Destroy()
@@ -4852,13 +4853,13 @@ figureSection:CreateToggle("Invisible", function(enabled)
                 end
             end
         end
-        Message("Invisible", "Feature disabled", 2)
+        Message("Invisibility", "Feature disabled", 2)
     end
     for _, btn in ipairs(figureSection.Buttons) do
         if btn.Name == "ToggleBtn_Invisible" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
             if stateLabel then
-                stateLabel.Text = "Invisible"
+                stateLabel.Text = "Invisibility"
                 stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
             end
             break
@@ -4889,17 +4890,17 @@ end)
 figureSection:CreateToggle("ESP", function(enabled)
     setPlayerESPEnabled(enabled)
 end)
-figureSection:CreateToggle("Action Pack", function(enabled)
+figureSection:CreateToggle("Emotes", function(enabled)
     if enabled then
         loadCustomEmotes()
     else
         disconnectActionPack()
     end
     for _, btn in ipairs(figureSection.Buttons) do
-        if btn.Name == "ToggleBtn_Action Pack" then
+        if btn.Name == "ToggleBtn_Emotes" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
             if stateLabel then
-                stateLabel.Text = "Action Pack"
+                stateLabel.Text = "Emotes"
                 stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
             end
             break
@@ -5551,7 +5552,7 @@ end)
 defenseSection:CreateToggle("Platform", function(enabled)
     setPlatformEnabled(enabled)
 end)
-defenseSection:CreateToggle("PlatformSafety", function(enabled)
+defenseSection:CreateToggle("PlatGuard", function(enabled)
     setPlatformSafetyEnabled(enabled)
 end)
 defenseSection:CreateToggle("SkyWalk", function(enabled)
@@ -5573,14 +5574,14 @@ figureSection:CreateToggle("Hide Map", function(enabled)
         end
     end
 end)
-figureSection:CreateToggle("View Data", function(enabled)
+figureSection:CreateToggle("Stats", function(enabled)
     if enabled then
         loadAndRunPlayerDataScript()
         for _, btn in ipairs(figureSection.Buttons) do
-            if btn.Name == "ToggleBtn_View Data" then
+            if btn.Name == "ToggleBtn_Stats" then
                 local stateLabel = btn:FindFirstChildOfClass("TextLabel")
                 if stateLabel then
-                    stateLabel.Text = "View Data"
+                    stateLabel.Text = "Stats"
                     stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
                 end
                 break
@@ -5601,13 +5602,13 @@ combatSection:CreateToggle("GrabPlayer", function(enabled)
         end
     end
 end)
-combatSection:CreateToggle("TP Grab", function(enabled)
+combatSection:CreateToggle("Blink Grab", function(enabled)
     ToggleTeleportGrabUI()
     for _, btn in ipairs(combatSection.Buttons) do
-        if btn.Name == "ToggleBtn_TP Grab" then
+        if btn.Name == "ToggleBtn_Blink Grab" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
             if stateLabel then
-                stateLabel.Text = "TP Grab"
+                stateLabel.Text = "Blink Grab"
                 stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
             end
             break
@@ -5682,7 +5683,7 @@ local function dEnzCreatorShutdownPreviousInstance()
     if type(groundWalkStop) == "function" then
         attempt("GroundWalk", groundWalkStop)
     end
-    if type(disconnectActionPack) == "function" then attempt("Action Pack", disconnectActionPack) end
+    if type(disconnectActionPack) == "function" then attempt("Emotes", disconnectActionPack) end
     if type(stopAntiFall) == "function" then attempt("Anti Fall", stopAntiFall) end
     if type(setEscapeEnabled) == "function" then
         attempt("ESCAPE", function() setEscapeEnabled(false) end)
