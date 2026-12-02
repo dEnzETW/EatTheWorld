@@ -2417,10 +2417,10 @@ local function CreateContinuousGrabUI()
     local mainFrame = Instance.new("Frame")
     mainFrame.Name = "mainFrame"
     mainFrame.Parent = gui
-    mainFrame.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+    mainFrame.BackgroundColor3 = UI.Theme.Row
     mainFrame.BorderSizePixel = 0
-    mainFrame.Position = UDim2.new(0.5, -80, 0.85, -60)
-    mainFrame.Size = UDim2.new(0, 160, 0, 50)
+    mainFrame.Position = UDim2.new(0.5, -25, 0.85, -60)
+    mainFrame.Size = UDim2.new(0, 50, 0, 50)
     mainFrame.Active = true
     mainFrame.Draggable = false
     mainFrame.ClipsDescendants = true
@@ -2428,21 +2428,21 @@ local function CreateContinuousGrabUI()
     corner.CornerRadius = UDim.new(0, 10)
     corner.Parent = mainFrame
     local shadow = Instance.new("UIStroke")
-    shadow.Color = Color3.fromRGB(0, 0, 0)
-    shadow.Transparency = 0.6
-    shadow.Thickness = 5
+    shadow.Color = UI.Theme.Border
+    shadow.Transparency = 0.25
+    shadow.Thickness = 2
     shadow.Parent = mainFrame
     local grabButton = Instance.new("TextButton")
     grabButton.Name = "grabButton"
     grabButton.Parent = mainFrame
-    grabButton.BackgroundColor3 = Color3.fromRGB(60, 180, 60)
+    grabButton.BackgroundColor3 = UI.Theme.Combat
     grabButton.BorderSizePixel = 0
     grabButton.Size = UDim2.new(1, 0, 1, 0)
     grabButton.Position = UDim2.new(0, 0, 0, 0)
-    grabButton.Font = Enum.Font.SourceSansBold
-    grabButton.Text = "Press F to Grab"
-    grabButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-    grabButton.TextSize = 18
+    grabButton.Font = Enum.Font.GothamBold
+    grabButton.Text = "F"
+    grabButton.TextColor3 = UI.Theme.Text
+    grabButton.TextSize = 22
     grabButton.ZIndex = 2
     local buttonCorner = Instance.new("UICorner")
     buttonCorner.CornerRadius = UDim.new(0, 10)
@@ -2488,16 +2488,12 @@ local function CreateContinuousGrabUI()
     end)
     grabButton.MouseEnter:Connect(function()
         TweenService:Create(grabButton, TweenInfo.new(0.15), {
-            BackgroundColor3 = Color3.fromRGB(70, 190, 70),
-            Size = UDim2.new(1.02, 0, 1.05, 0),
-            Position = UDim2.new(-0.01, 0, -0.025, 0)
+            BackgroundColor3 = UI.Theme.Character
         }):Play()
     end)
     grabButton.MouseLeave:Connect(function()
         TweenService:Create(grabButton, TweenInfo.new(0.15), {
-            BackgroundColor3 = Color3.fromRGB(60, 180, 60),
-            Size = UDim2.new(1, 0, 1, 0),
-            Position = UDim2.new(0, 0, 0, 0)
+            BackgroundColor3 = UI.Theme.Combat
         }):Play()
     end)
     continuousGrabUI = gui
@@ -4562,29 +4558,48 @@ figureSection:CreateToggle("Wall Clip", function(enabled)
     setWallClipEnabled(enabled)
 end)
 
-local flightRowY = combatSection.ContentY
-combatSection:CreateToggle("Flight", function(enabled)
+local flightToggle = combatSection:CreateToggle("Flight", function(enabled)
     setFlightEnabled(enabled)
 end)
 
+-- Compact numeric field embedded in the Flight toggle, matching Speed.
 local flightSpeedBox = Instance.new("TextBox")
 flightSpeedBox.Name = "FlightSpeedValue"
-flightSpeedBox.Size = UDim2.new(0.50, -4, 0, 25)
-flightSpeedBox.Position = UDim2.new(0, 2, 0, flightRowY + 3)
+flightSpeedBox.Size = UDim2.new(0, 29, 0, 23)
+flightSpeedBox.Position = UDim2.new(1, -32, 0.5, -11)
 flightSpeedBox.BackgroundColor3 = UI.Theme.Row
 flightSpeedBox.BorderSizePixel = 0
 flightSpeedBox.Text = tostring(flightSpeed)
-flightSpeedBox.PlaceholderText = "Flight"
-flightSpeedBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-flightSpeedBox.PlaceholderColor3 = Color3.fromRGB(170, 170, 170)
-flightSpeedBox.TextSize = 12
-flightSpeedBox.Font = Enum.Font.GothamMedium
+flightSpeedBox.PlaceholderText = "100"
+flightSpeedBox.TextColor3 = UI.Theme.Text
+flightSpeedBox.PlaceholderColor3 = UI.Theme.Muted or UI.Theme.Text
+flightSpeedBox.TextSize = 10
+flightSpeedBox.Font = Enum.Font.GothamBold
 flightSpeedBox.ClearTextOnFocus = false
+flightSpeedBox.MultiLine = false
 flightSpeedBox.TextXAlignment = Enum.TextXAlignment.Center
-flightSpeedBox.Parent = combatSection.Content
+flightSpeedBox.ZIndex = flightToggle.ZIndex + 1
+flightSpeedBox.Parent = flightToggle
+
 local flightSpeedCorner = Instance.new("UICorner")
-flightSpeedCorner.CornerRadius = UDim.new(0, 7)
+flightSpeedCorner.CornerRadius = UDim.new(0, 5)
 flightSpeedCorner.Parent = flightSpeedBox
+
+local flightSpeedStroke = Instance.new("UIStroke")
+flightSpeedStroke.Color = UI.Theme.Border
+flightSpeedStroke.Thickness = 1
+flightSpeedStroke.Transparency = 0.25
+flightSpeedStroke.Parent = flightSpeedBox
+
+local flightToggleLabel = flightToggle:FindFirstChildOfClass("TextLabel")
+if flightToggleLabel then
+    flightToggleLabel.Size = UDim2.new(1, -36, 1, 0)
+    flightToggleLabel.Position = UDim2.new(0, 5, 0, 0)
+    flightToggleLabel.Text = "Flight"
+    flightToggleLabel.TextSize = 11
+    flightToggleLabel.TextXAlignment = Enum.TextXAlignment.Left
+end
+
 flightSpeedBox.FocusLost:Connect(function()
     local entered = tonumber(flightSpeedBox.Text)
     if entered then
