@@ -3,7 +3,7 @@
 -- V5 update: Replace Instance; a new execution shuts down the prior registered instance.
 -- Integration: replaced TP Slam UI/process with manual GrabPlayer (130px, no follow/retry).
 -- GrabPlayer update: no origin save/return; one-shot teleport + fresh Grab trigger with short debounce.
--- UI folders: AutoFarm (6), Character (8), Combat (4), Defense (8).
+-- UI folders: AutoFarm (6), Character (6), Combat (6), Defense (8).
 -- Header: dEnzCreator with collapse (-) and close (×) controls.
 -- Emergency Stop integration is intentionally omitted per user request.
 -- Original V2 and V4 source files remain untouched.
@@ -4476,7 +4476,7 @@ end)
 local figureSection = mainUI:NewSection("Character")
 local combatSection = mainUI:NewSection("Combat")
 local defenseSection = mainUI:NewSection("Defense")
-defenseSection:CreateToggle("ESCAPE", function(enabled)
+defenseSection:CreateToggle("AntiGrab", function(enabled)
     setEscapeEnabled(enabled)
 end)
 -- ANTI ANCHOR (GELUT): unanchor every BasePart inside the local character.
@@ -4557,13 +4557,13 @@ local function setFlightEnabled(enabled)
     end
 end
 
--- Place Wall Clip beside Anti Fall, then Flight Mode with its speed field.
+-- Keep Wall Clip in Character. Flight controls are grouped under Combat.
 figureSection:CreateToggle("Wall Clip", function(enabled)
     setWallClipEnabled(enabled)
 end)
 
-local flightRowY = figureSection.ContentY
-figureSection:CreateToggle("Flight Mode", function(enabled)
+local flightRowY = combatSection.ContentY
+combatSection:CreateToggle("Flight", function(enabled)
     setFlightEnabled(enabled)
 end)
 
@@ -4574,14 +4574,14 @@ flightSpeedBox.Position = UDim2.new(0, 2, 0, flightRowY + 3)
 flightSpeedBox.BackgroundColor3 = UI.Theme.Row
 flightSpeedBox.BorderSizePixel = 0
 flightSpeedBox.Text = tostring(flightSpeed)
-flightSpeedBox.PlaceholderText = "Flight Speed"
+flightSpeedBox.PlaceholderText = "Flight"
 flightSpeedBox.TextColor3 = Color3.fromRGB(255, 255, 255)
 flightSpeedBox.PlaceholderColor3 = Color3.fromRGB(170, 170, 170)
 flightSpeedBox.TextSize = 12
 flightSpeedBox.Font = Enum.Font.GothamMedium
 flightSpeedBox.ClearTextOnFocus = false
 flightSpeedBox.TextXAlignment = Enum.TextXAlignment.Center
-flightSpeedBox.Parent = figureSection.Content
+flightSpeedBox.Parent = combatSection.Content
 local flightSpeedCorner = Instance.new("UICorner")
 flightSpeedCorner.CornerRadius = UDim.new(0, 7)
 flightSpeedCorner.Parent = flightSpeedBox
@@ -5157,7 +5157,7 @@ local function setRunSpeedEnabled(enabled)
     end
 end
 
-local runSpeedToggle = figureSection:CreateToggle("RUN SPEED", function(enabled)
+local runSpeedToggle = combatSection:CreateToggle("Speed", function(enabled)
     setRunSpeedEnabled(enabled)
 end)
 
@@ -5194,7 +5194,7 @@ local runSpeedToggleLabel = runSpeedToggle:FindFirstChildOfClass("TextLabel")
 if runSpeedToggleLabel then
     runSpeedToggleLabel.Size = UDim2.new(1, -36, 1, 0)
     runSpeedToggleLabel.Position = UDim2.new(0, 5, 0, 0)
-    runSpeedToggleLabel.Text = "RUN SPEED"
+    runSpeedToggleLabel.Text = "Speed"
     runSpeedToggleLabel.TextSize = 11
     runSpeedToggleLabel.TextXAlignment = Enum.TextXAlignment.Left
 end
@@ -5532,7 +5532,7 @@ LocalPlayer.CharacterAdded:Connect(function()
     end
 end)
 
--- Defense folder: original Platform retained; Platform Safety is an independent add-on.
+-- Defense folder: AntiGrab and platform safety controls.
 defenseSection:CreateToggle("Platform", function(enabled)
     setPlatformEnabled(enabled)
 end)
