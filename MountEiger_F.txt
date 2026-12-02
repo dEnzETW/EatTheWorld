@@ -4980,6 +4980,141 @@ LocalPlayer.CharacterAdded:Connect(function()
         task.defer(createBigPlatform)
     end
 end)
+-- dEnzCreator PLATFORM SAFETY | ADD-ON (does not replace the original Platform)
+-- Independent state, object names, toggle, and cleanup from the original Platform.
+local platformSafetyPart = nil
+local platformSafetyHighlight = nil
+local platformSafetyFollowConnection = nil
+local platformSafetyEnabled = config.platformSafetyEnabled == true
+
+local PLATFORM_SAFETY_Y = -500
+local PLATFORM_SAFETY_SIZE = 2500000
+local PLATFORM_SAFETY_THICKNESS = 10
+local PLATFORM_SAFETY_COLOR = Color3.fromRGB(38, 59, 145) -- Royal Blue
+local PLATFORM_SAFETY_TRANSPARENCY = 0.75
+local PLATFORM_SAFETY_AURA = Color3.fromRGB(105, 145, 255)
+
+local function removePlatformSafety()
+    if platformSafetyFollowConnection then
+        pcall(function()
+            platformSafetyFollowConnection:Disconnect()
+        end)
+        platformSafetyFollowConnection = nil
+    end
+
+    if platformSafetyPart then
+        pcall(function()
+            platformSafetyPart:Destroy()
+        end)
+        platformSafetyPart = nil
+    end
+    platformSafetyHighlight = nil
+end
+
+local function createPlatformSafety()
+    local character = LocalPlayer.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if not root then
+        return false
+    end
+
+    -- Idempotent creation: remove only this add-on's previous instance.
+    removePlatformSafety()
+
+    local part = Instance.new("Part")
+    part.Name = "dEnzCreator_PlatformSafety_AddOn"
+    part.Size = Vector3.new(
+        PLATFORM_SAFETY_SIZE,
+        PLATFORM_SAFETY_THICKNESS,
+        PLATFORM_SAFETY_SIZE
+    )
+    part.Position = Vector3.new(root.Position.X, PLATFORM_SAFETY_Y, root.Position.Z)
+    part.Anchored = true
+    part.CanCollide = true
+    part.CanTouch = false
+    part.CanQuery = false
+    part.CastShadow = false
+    part.Color = PLATFORM_SAFETY_COLOR
+    part.Material = Enum.Material.Neon
+    part.Transparency = PLATFORM_SAFETY_TRANSPARENCY
+    part.Parent = workspace
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "dEnzCreator_PlatformSafetyAura_AddOn"
+    highlight.Adornee = part
+    highlight.FillColor = PLATFORM_SAFETY_AURA
+    highlight.FillTransparency = 0.82
+    highlight.OutlineColor = PLATFORM_SAFETY_AURA
+    highlight.OutlineTransparency = 0.12
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = part
+
+    platformSafetyPart = part
+    platformSafetyHighlight = highlight
+
+    platformSafetyFollowConnection = RunService.Heartbeat:Connect(function()
+        if not platformSafetyEnabled then return end
+
+        local currentCharacter = LocalPlayer.Character
+        local currentRoot = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+        if not currentRoot or not platformSafetyPart or not platformSafetyPart.Parent then
+            return
+        end
+
+        platformSafetyPart.Position = Vector3.new(
+            currentRoot.Position.X,
+            PLATFORM_SAFETY_Y,
+            currentRoot.Position.Z
+        )
+    end)
+
+    return true
+end
+
+local function setPlatformSafetyEnabled(enabled, saveState)
+    platformSafetyEnabled = enabled == true
+
+    if platformSafetyEnabled then
+        if createPlatformSafety() then
+            Message("Platform Safety", "Additional Royal Blue platform enabled", 2)
+        else
+            platformSafetyEnabled = false
+            Message("Platform Safety", "Character is not ready; add-on remains OFF", 3)
+        end
+    else
+        removePlatformSafety()
+        Message("Platform Safety", "Additional platform disabled", 2)
+    end
+
+    config.platformSafetyEnabled = platformSafetyEnabled
+    if saveState ~= false then
+        autoSaveConfig()
+    end
+end
+
+-- Restore this add-on independently after startup and character respawn.
+if platformSafetyEnabled then
+    task.defer(function()
+        local character = LocalPlayer.Character
+        local root = character and character:WaitForChild("HumanoidRootPart", 8)
+        if platformSafetyEnabled and root then
+            createPlatformSafety()
+        end
+    end)
+end
+
+LocalPlayer.CharacterAdded:Connect(function(newCharacter)
+    removePlatformSafety()
+    if platformSafetyEnabled then
+        task.spawn(function()
+            local root = newCharacter:WaitForChild("HumanoidRootPart", 8)
+            if platformSafetyEnabled and root and LocalPlayer.Character == newCharacter then
+                createPlatformSafety()
+            end
+        end)
+    end
+end)
+
 -- RUN SPEED (GELUT): original movement logic, integrated into MountEiger Character panel.
 -- Default 100; accepts any finite non-negative number; no fixed upper cap.
 local runSpeedEnabled = false
@@ -5082,9 +5217,9 @@ end)
 
 
 -- SKYWALK (GELUT V13): integrated into MountEiger's existing Other section.
--- Keeps the tested GELUT behavior: save origin, teleport +4000 studs,
--- create a transparent 250000 x 10 x 250000 local platform, normal Humanoid movement,
--- and restore the saved pivot when switched OFF.
+-- GroundWalk lock mode: save origin, teleport 4000 studs downward, freeze in place,
+-- create a transparent 250000 x 10 x 250000 local platform, and restore the saved pivot
+-- (unlocking the character) when switched OFF.
 local SKY_TELEPORT_HEIGHT = 4000
 local skyWalkEnabled = false
 local skyWalkSavedPivot = nil
@@ -5231,12 +5366,179 @@ LocalPlayer.CharacterAdded:Connect(function()
     end
 end)
 
+-- GROUNDWALK (GELUT V13): integrated into MountEiger's existing Other section.
+-- Keeps the tested GELUT behavior: save origin, teleport +4000 studs,
+-- create a transparent 250000 x 10 x 250000 local platform, normal Humanoid movement,
+-- and restore the saved pivot when switched OFF.
+local GROUND_TELEPORT_DEPTH = 4000
+local groundWalkEnabled = false
+local groundWalkSavedPivot = nil
+local groundWalkSavedPosition = nil
+local groundWalkPlatform = nil
+local groundWalkHeartbeat = nil
+local groundWalkRootWasAnchored = nil
+
+local function groundWalkClearObjects()
+    if groundWalkHeartbeat then
+        groundWalkHeartbeat:Disconnect()
+        groundWalkHeartbeat = nil
+    end
+    if groundWalkPlatform then
+        pcall(function()
+            groundWalkPlatform:Destroy()
+        end)
+        groundWalkPlatform = nil
+    end
+end
+
+local function groundWalkStop()
+    groundWalkEnabled = false
+    groundWalkClearObjects()
+
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+    -- Unlock the character first, then return to the exact activation transform.
+    if character and groundWalkSavedPivot then
+        pcall(function()
+            local root = character:FindFirstChild("HumanoidRootPart")
+            if root then
+                root.Anchored = false
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+            end
+
+            character:PivotTo(groundWalkSavedPivot)
+
+            if root and groundWalkRootWasAnchored ~= nil then
+                root.Anchored = groundWalkRootWasAnchored
+            end
+        end)
+    end
+
+    if humanoid then
+        humanoid.PlatformStand = false
+        humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+    end
+
+    groundWalkSavedPivot = nil
+    groundWalkSavedPosition = nil
+    groundWalkRootWasAnchored = nil
+end
+
+local function groundWalkStart()
+    local character = LocalPlayer.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+    if not character or not root or not humanoid or humanoid.Health <= 0 then
+        warn("GROUNDWALK: character is not ready.")
+        return false
+    end
+
+    groundWalkClearObjects()
+    groundWalkSavedPivot = character:GetPivot()
+    groundWalkSavedPosition = root.Position
+    groundWalkRootWasAnchored = root.Anchored
+
+    local targetPivot = groundWalkSavedPivot + Vector3.new(0, -GROUND_TELEPORT_DEPTH, 0)
+    local ok = pcall(function()
+        character:PivotTo(targetPivot)
+    end)
+
+    if not ok then
+        groundWalkSavedPivot = nil
+        groundWalkSavedPosition = nil
+        groundWalkRootWasAnchored = nil
+        return false
+    end
+
+    root = character:FindFirstChild("HumanoidRootPart")
+    humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not root or not humanoid then
+        groundWalkStop()
+        return false
+    end
+
+    local platformThickness = 10
+    local footOffset = humanoid.HipHeight + (root.Size.Y * 0.5)
+    local platformTopY = root.Position.Y - footOffset
+
+    groundWalkPlatform = Instance.new("Part")
+    groundWalkPlatform.Name = "GROUNDWALK_Platform_TEST"
+    groundWalkPlatform.Anchored = true
+    groundWalkPlatform.Size = Vector3.new(250000, 10, 250000)
+    groundWalkPlatform.CFrame = CFrame.new(
+        root.Position.X,
+        platformTopY - (platformThickness * 0.5),
+        root.Position.Z
+    )
+    groundWalkPlatform.Transparency = 1
+    groundWalkPlatform.CanCollide = true
+    groundWalkPlatform.CanTouch = false
+    groundWalkPlatform.CanQuery = false
+    groundWalkPlatform.CastShadow = false
+    groundWalkPlatform.Parent = workspace
+
+    -- Teleport first, then lock the character in place at the -4000-stud position.
+    -- Anchoring HumanoidRootPart freezes the character assembly; no flight forces are used.
+    humanoid.PlatformStand = false
+    humanoid.Sit = false
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+    root.Anchored = true
+
+    groundWalkEnabled = true
+    groundWalkHeartbeat = RunService.Heartbeat:Connect(function()
+        if not groundWalkEnabled then return end
+
+        local currentCharacter = LocalPlayer.Character
+        local currentRoot = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+        local currentHumanoid = currentCharacter and currentCharacter:FindFirstChildOfClass("Humanoid")
+
+        if not currentRoot or not currentHumanoid or currentHumanoid.Health <= 0 or not groundWalkPlatform then
+            groundWalkStop()
+            return
+        end
+    end)
+
+    return true
+end
+
+local function setGroundWalkEnabled(enabled)
+    if enabled then
+        if not groundWalkStart() then
+            groundWalkEnabled = false
+        end
+    else
+        groundWalkStop()
+    end
+end
+
+-- If the character respawns while GroundWalk is active, clear the old local platform
+-- and reset the state, matching the standalone GELUT V13 lifecycle behavior.
+LocalPlayer.CharacterAdded:Connect(function()
+    if groundWalkEnabled or groundWalkPlatform or groundWalkHeartbeat then
+        groundWalkEnabled = false
+        groundWalkClearObjects()
+        groundWalkSavedPivot = nil
+        groundWalkSavedPosition = nil
+    end
+end)
+
 local otherSection = mainUI:NewSection("Other")
+-- Original Platform retained; Platform Safety is an independent add-on.
 otherSection:CreateToggle("Platform", function(enabled)
     setPlatformEnabled(enabled)
 end)
+otherSection:CreateToggle("PlatformSafety", function(enabled)
+    setPlatformSafetyEnabled(enabled)
+end)
 otherSection:CreateToggle("SkyWalk", function(enabled)
     setSkyWalkEnabled(enabled)
+end)
+otherSection:CreateToggle("GroundWalk", function(enabled)
+    setGroundWalkEnabled(enabled)
 end)
 otherSection:CreateToggle("Hide Map", function(enabled)
     toggleMap()
@@ -5340,6 +5642,7 @@ local function dEnzCreatorShutdownPreviousInstance()
     flightEnabled = false
     skyWalkEnabled = false
     platformEnabled = false
+    groundWalkEnabled = false
 
     config.autofarm = false
     config.autoCollectingCubes = false
@@ -5351,8 +5654,14 @@ local function dEnzCreatorShutdownPreviousInstance()
     config.escapeEnabled = false
     config.gravityLockEnabled = false
     config.platformEnabled = false
+    config.groundWalkEnabled = false
 
     -- Feature-specific cleanup routines.
+    -- GroundWalk must run its own stop routine to disconnect Heartbeat,
+    -- destroy its local platform, unlock HumanoidRootPart, and restore origin.
+    if type(groundWalkStop) == "function" then
+        attempt("GroundWalk", groundWalkStop)
+    end
     if type(disconnectActionPack) == "function" then attempt("Action Pack", disconnectActionPack) end
     if type(stopAntiFall) == "function" then attempt("Anti Fall", stopAntiFall) end
     if type(setEscapeEnabled) == "function" then
@@ -5384,6 +5693,13 @@ local function dEnzCreatorShutdownPreviousInstance()
     end
     if type(skyWalkStop) == "function" then attempt("SkyWalk", skyWalkStop) end
     if type(removeBigPlatform) == "function" then attempt("Platform", removeBigPlatform) end
+    if type(removePlatformSafety) == "function" then
+        attempt("Platform Safety", function()
+            platformSafetyEnabled = false
+            config.platformSafetyEnabled = false
+            removePlatformSafety()
+        end)
+    end
     if type(restoreWallClipParts) == "function" then attempt("Wall Clip restore", restoreWallClipParts) end
     if type(clearFlightForces) == "function" then attempt("Flight forces", clearFlightForces) end
 
