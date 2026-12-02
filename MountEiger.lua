@@ -1,8 +1,8 @@
 -- MountEiger dEnzCreator Safety Guard V5 — UPDATED
 -- Base: decoded MountEiger_SafetyGuard_V4_OBF_FIXED2.
 -- V5 update: Replace Instance; a new execution shuts down the prior registered instance.
--- Integration: replaced TP Slam UI/process with manual GrabPlayer (130px, no follow/retry).
--- GrabPlayer update: no origin save/return; one-shot teleport + fresh Grab trigger with short debounce.
+-- Integration: replaced TP Slam UI/process with manual PlayerGrab (130px, no follow/retry).
+-- PlayerGrab update: no origin save/return; one-shot teleport + fresh Grab trigger with short debounce.
 -- UI folders: AutoFarm (6), Character (6), Combat (6), Defense (8).
 -- Header: dEnzCreator with collapse (-) and close (×) controls.
 -- Emergency Stop integration is intentionally omitted per user request.
@@ -689,7 +689,7 @@ local antiFallConnection = nil
 local farmMoving = config.farmMoving
 local showMap = config.showMap
 local autoeat = config.autoeat
--- ESCAPE: react only when another player is extremely close.
+-- AntiGrab: react only when another player is extremely close.
 local escapeEnabled = config.escapeEnabled == true
 local escapeConnection = nil
 local escapeBusy = false
@@ -2253,7 +2253,7 @@ local function loadAndRunPlayerDataScript()
         end)
     end
     showPlayerData()
-    Message("View Player Data", "Data loaded successfully", 2)
+    Message("Stats", "Stats loaded successfully", 2)
 end
 -- ESCAPE
 -- Replaces the retired movement feature in the same Character slot.
@@ -2337,9 +2337,9 @@ local function setEscapeEnabled(enabled)
                 warn("[dEnzCreator ESCAPE] Worker error: " .. tostring(err))
             end
         end)
-        Message("ESCAPE", "ON — avoiding nearby players", 3)
+        Message("AntiGrab", "AntiGrab enabled", 3)
     else
-        Message("ESCAPE", "OFF", 3)
+        Message("AntiGrab", "AntiGrab disabled", 3)
     end
 end
 -- Gravity Lock
@@ -3082,14 +3082,14 @@ ToggleTeleportGrabUI = function()
         teleportGrabUI = nil
     end
 end
--- GrabPlayer | replaces the former TP Slam UI/process.
-local function CreateGrabPlayerUI()
+-- PlayerGrab | replaces the former TP Slam UI/process.
+local function CreatePlayerGrabUI()
     if grabPlayerUI then
         pcall(function() grabPlayerUI:Destroy() end)
         grabPlayerUI = nil
     end
 
-    local GUI_NAME = "dEnzCreator_GrabPlayer_MANUAL"
+    local GUI_NAME = "dEnzCreator_PlayerGrab_MANUAL"
     local GRAB_RADIUS_GAP = 1.0 -- clear space between the two character body bounds
     local C = {
         bg = UI.Theme.Background,
@@ -3130,7 +3130,7 @@ local function CreateGrabPlayerUI()
 
     -- Match the TP Grab panel dimensions exactly: 150 x 245 px.
     local panel = make("Frame", {
-        Name = "GrabPlayerPanel",
+        Name = "PlayerGrabPanel",
         Size = UDim2.fromOffset(150, 245),
         Position = UDim2.new(0, 18, 0.27, 0),
         BackgroundColor3 = C.panel,
@@ -3152,7 +3152,7 @@ local function CreateGrabPlayerUI()
     make("TextLabel", {
         BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 0),
         Size = UDim2.new(1, -48, 1, 0), Font = Enum.Font.GothamBold,
-        Text = "GrabPlayer", TextColor3 = C.text, TextSize = 11,
+        Text = "PlayerGrab", TextColor3 = C.text, TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Left,
     }, header)
     local close = make("TextButton", {
@@ -3219,9 +3219,9 @@ local function CreateGrabPlayerUI()
     }, floating)
 
     local reopen = make("TextButton", {
-        Name = "ReopenGrabPlayer", Position = UDim2.fromOffset(18, 70),
+        Name = "ReopenPlayerGrab", Position = UDim2.fromOffset(18, 70),
         Size = UDim2.fromOffset(92, 28), BackgroundColor3 = C.header,
-        BorderSizePixel = 0, Text = "GrabPlayer", TextColor3 = C.text,
+        BorderSizePixel = 0, Text = "PlayerGrab", TextColor3 = C.text,
         Font = Enum.Font.GothamBold, TextSize = 10, Visible = false,
     }, gui)
     round(reopen, 8)
@@ -3445,9 +3445,9 @@ local function CreateGrabPlayerUI()
     return gui
 end
 
-local function ToggleGrabPlayerUI(enabled)
+local function TogglePlayerGrabUI(enabled)
     if enabled then
-        if not grabPlayerUI then CreateGrabPlayerUI() end
+        if not grabPlayerUI then CreatePlayerGrabUI() end
     elseif grabPlayerUI then
         local oldGui = grabPlayerUI
         grabPlayerUI = nil
@@ -3835,6 +3835,7 @@ autoSection:CreateToggle("Auto Farm", function(enabled)
     autofarm = enabled
     config.autofarm = enabled
     autoSaveConfig()
+    Message("Auto Farm", enabled and "Auto Farm enabled" or "Auto Farm disabled", 2)
 
     if not enabled then
         -- The worker owns its cleanup; OFF is observed by the loop and all
@@ -4324,6 +4325,7 @@ autoSection:CreateToggle("Auto Collect", function(enabled)
     cubeLootCollectingEnabled = enabled
     config.autoCollectingCubes = enabled
     autoSaveConfig()
+    Message("Auto Collect", enabled and "Auto Collect enabled" or "Auto Collect disabled", 2)
 
     local playerScripts = LocalPlayer:FindFirstChild("PlayerScripts")
     local cubeVis = playerScripts and playerScripts:FindFirstChild("CubeVis")
@@ -4383,6 +4385,7 @@ autoSection:CreateToggle("Auto Claim", function(enabled)
     autoClaimRewards = enabled
     config.autoClaimRewards = enabled
     autoSaveConfig()
+    Message("Auto Claim", enabled and "Auto Claim enabled" or "Auto Claim disabled", 2)
 
     if enabled then
         -- Prevent duplicate Auto Claim workers.
@@ -4430,11 +4433,13 @@ autoSection:CreateToggle("Move Assist", function(enabled)
     farmMoving = enabled
     config.farmMoving = enabled
     autoSaveConfig()
+    Message("Move Assist", enabled and "Move Assist enabled" or "Move Assist disabled", 2)
 end)
 autoSection:CreateToggle("Map Reveal", function(enabled)
     showMap = enabled
     config.showMap = enabled
     autoSaveConfig()
+    Message("Map Reveal", enabled and "Map Reveal enabled" or "Map Reveal disabled", 2)
 end)
 -- Auto Eat worker uses a generation token so OFF invalidates any older loop
 -- immediately after its current scheduler yield. It does not bind or sink manual input.
@@ -4445,6 +4450,7 @@ autoSection:CreateToggle("Auto Eat", function(enabled)
     autoEatGeneration += 1
     local thisGeneration = autoEatGeneration
     autoSaveConfig()
+    Message("Auto Eat", enabled and "Auto Eat enabled" or "Auto Eat disabled", 2)
 
     if not enabled then
         return
@@ -4509,6 +4515,7 @@ end
 
 defenseSection:CreateToggle("Anti Anchor", function(enabled)
     setAntiAnchorEnabled(enabled)
+    Message("Anti Anchor", enabled and "Anti Anchor enabled" or "Anti Anchor disabled", 2)
 end)
 defenseSection:CreateToggle("Anti Fall", function(enabled)
     antiFallEnabled = enabled
@@ -4522,6 +4529,7 @@ defenseSection:CreateToggle("Anti Fall", function(enabled)
     else
         stopAntiFall()
     end
+    Message("Anti Fall", enabled and "Anti Fall enabled" or "Anti Fall disabled", 2)
 end)
 
 -- GELUT FLIGHT MODE: original movement/force behavior, adapted to MountEiger.
@@ -4557,10 +4565,12 @@ end
 -- Keep Wall Clip in Character. Flight controls are grouped under Combat.
 figureSection:CreateToggle("Wall Clip", function(enabled)
     setWallClipEnabled(enabled)
+    Message("Wall Clip", enabled and "Wall Clip enabled" or "Wall Clip disabled", 2)
 end)
 
 local flightToggle = combatSection:CreateToggle("Flight", function(enabled)
     setFlightEnabled(enabled)
+    Message("Flight", enabled and "Flight enabled" or "Flight disabled", 2)
 end)
 
 -- Compact numeric field embedded in the Flight toggle, matching Speed.
@@ -4889,6 +4899,7 @@ combatSection:CreateToggle("Ragdoll", function(enabled)
 end)
 figureSection:CreateToggle("ESP", function(enabled)
     setPlayerESPEnabled(enabled)
+    Message("ESP", enabled and "ESP enabled" or "ESP disabled", 2)
 end)
 figureSection:CreateToggle("Emotes", function(enabled)
     if enabled then
@@ -4896,6 +4907,7 @@ figureSection:CreateToggle("Emotes", function(enabled)
     else
         disconnectActionPack()
     end
+    Message("Emotes", enabled and "Emotes enabled" or "Emotes disabled", 2)
     for _, btn in ipairs(figureSection.Buttons) do
         if btn.Name == "ToggleBtn_Emotes" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
@@ -4923,7 +4935,7 @@ local function toggleMap()
             bedrock:Destroy()
             bedrock = nil
         end
-        Message("Notice", "Environment restored; platform removed", 2)
+        Message("Hide Map", "Environment restored", 2)
         mapHidden = false
     else
         if map then
@@ -4939,7 +4951,7 @@ local function toggleMap()
         bedrock.Position = Vector3.new(0, 0, 0)
         bedrock.BrickColor = BrickColor.new("grey")
         bedrock.Parent = workspace
-        Message("Notice", "Environment hidden; platform created", 2)
+        Message("Hide Map", "Environment hidden", 2)
         mapHidden = true
     end
 end
@@ -5002,7 +5014,7 @@ LocalPlayer.CharacterAdded:Connect(function()
         task.defer(createBigPlatform)
     end
 end)
--- dEnzCreator PLATFORM SAFETY | ADD-ON (does not replace the original Platform)
+-- dEnzCreator PlatGuard | ADD-ON (does not replace the original Platform)
 -- Independent state, object names, toggle, and cleanup from the original Platform.
 local platformSafetyPart = nil
 local platformSafetyHighlight = nil
@@ -5098,14 +5110,14 @@ local function setPlatformSafetyEnabled(enabled, saveState)
 
     if platformSafetyEnabled then
         if createPlatformSafety() then
-            Message("Platform Safety", "Additional Royal Blue platform enabled", 2)
+            Message("PlatGuard", "PlatGuard enabled", 2)
         else
             platformSafetyEnabled = false
-            Message("Platform Safety", "Character is not ready; add-on remains OFF", 3)
+            Message("PlatGuard", "Character is not ready; PlatGuard remains OFF", 3)
         end
     else
         removePlatformSafety()
-        Message("Platform Safety", "Additional platform disabled", 2)
+        Message("PlatGuard", "PlatGuard disabled", 2)
     end
 
     config.platformSafetyEnabled = platformSafetyEnabled
@@ -5175,6 +5187,7 @@ end
 
 local runSpeedToggle = combatSection:CreateToggle("Speed", function(enabled)
     setRunSpeedEnabled(enabled)
+    Message("Speed", enabled and "Speed enabled" or "Speed disabled", 2)
 end)
 
 -- Compact numeric field embedded in the MountEiger toggle, styled from UI.Theme.
@@ -5548,7 +5561,7 @@ LocalPlayer.CharacterAdded:Connect(function()
     end
 end)
 
--- Defense folder: AntiGrab and platform safety controls.
+-- Defense folder: AntiGrab and PlatGuard controls.
 defenseSection:CreateToggle("Platform", function(enabled)
     setPlatformEnabled(enabled)
 end)
@@ -5557,9 +5570,11 @@ defenseSection:CreateToggle("PlatGuard", function(enabled)
 end)
 defenseSection:CreateToggle("SkyWalk", function(enabled)
     setSkyWalkEnabled(enabled)
+    Message("SkyWalk", enabled and "SkyWalk enabled" or "SkyWalk disabled", 2)
 end)
 defenseSection:CreateToggle("GroundWalk", function(enabled)
     setGroundWalkEnabled(enabled)
+    Message("GroundWalk", enabled and "GroundWalk enabled" or "GroundWalk disabled", 2)
 end)
 figureSection:CreateToggle("Hide Map", function(enabled)
     toggleMap()
@@ -5589,13 +5604,14 @@ figureSection:CreateToggle("Stats", function(enabled)
         end
     end
 end)
-combatSection:CreateToggle("GrabPlayer", function(enabled)
-    ToggleGrabPlayerUI(enabled)
+combatSection:CreateToggle("PlayerGrab", function(enabled)
+    TogglePlayerGrabUI(enabled)
+    Message("PlayerGrab", enabled and "PlayerGrab enabled" or "PlayerGrab disabled", 2)
     for _, btn in ipairs(combatSection.Buttons) do
-        if btn.Name == "ToggleBtn_GrabPlayer" then
+        if btn.Name == "ToggleBtn_PlayerGrab" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
             if stateLabel then
-                stateLabel.Text = "GrabPlayer"
+                stateLabel.Text = "PlayerGrab"
                 stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
             end
             break
@@ -5604,6 +5620,7 @@ combatSection:CreateToggle("GrabPlayer", function(enabled)
 end)
 combatSection:CreateToggle("Blink Grab", function(enabled)
     ToggleTeleportGrabUI()
+    Message("Blink Grab", enabled and "Blink Grab enabled" or "Blink Grab disabled", 2)
     for _, btn in ipairs(combatSection.Buttons) do
         if btn.Name == "ToggleBtn_Blink Grab" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
@@ -5715,7 +5732,7 @@ local function dEnzCreatorShutdownPreviousInstance()
     if type(skyWalkStop) == "function" then attempt("SkyWalk", skyWalkStop) end
     if type(removeBigPlatform) == "function" then attempt("Platform", removeBigPlatform) end
     if type(removePlatformSafety) == "function" then
-        attempt("Platform Safety", function()
+        attempt("PlatGuard", function()
             platformSafetyEnabled = false
             config.platformSafetyEnabled = false
             removePlatformSafety()
@@ -5740,7 +5757,7 @@ local function dEnzCreatorShutdownPreviousInstance()
     end
 
     if grabPlayerUI then
-        attempt("GrabPlayer UI", function() grabPlayerUI:Destroy(); grabPlayerUI = nil end)
+        attempt("PlayerGrab UI", function() grabPlayerUI:Destroy(); grabPlayerUI = nil end)
     end
     if teleportGrabUI then
         attempt("TP Grab UI", function() teleportGrabUI:Destroy(); teleportGrabUI = nil end)
