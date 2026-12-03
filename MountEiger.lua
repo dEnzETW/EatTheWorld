@@ -753,6 +753,7 @@ LocalPlayer.CharacterRemoving:Connect(function(oldCharacter)
         characterGeneration += 1
     end
 end)
+local mainUI
 -- Suppress feature ON/OFF popups while replacing an old instance.
 -- These are cleanup operations, not user-initiated feature changes.
 local suppressFeatureNotifications = false
@@ -3524,7 +3525,6 @@ local function ToggleRagdoll()
         Message("Ragdoll", "Ragdoll disabled", 2)
     end
 end
-local mainUI
 
 -- dEnzCreator PLAYER ESP | V2.2 card integrated into MountEiger Character section
 -- Card: 160x65 | Avatar 47x47 | Name 12 | Username 11 | Stats 9
