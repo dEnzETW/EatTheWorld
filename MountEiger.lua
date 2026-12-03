@@ -668,11 +668,11 @@ function UI:Message(Title, Text, Time)
     text.TextWrapped = true
     text.Parent = frame
     TweenService:Create(frame, TweenInfo.new(0.2), {
-        Transparency = 0
+        BackgroundTransparency = 0
     }):Play()
     task.delay(Time or 3, function()
         TweenService:Create(frame, TweenInfo.new(0.3), {
-            Transparency = 1
+            BackgroundTransparency = 1
         }):Play()
         task.wait(0.3)
         notification:Destroy()
