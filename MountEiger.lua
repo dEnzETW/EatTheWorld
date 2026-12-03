@@ -4638,8 +4638,8 @@ local defenseSection = mainUI:NewSection("Defense")
 defenseSection:CreateToggle("AntiGrab", function(enabled)
     setEscapeEnabled(enabled)
 end)
--- ANTI ANCHOR (GELUT): unanchor every BasePart inside the local character.
--- The RenderStepped connection is explicitly disconnected when switched OFF.
+-- ANTI ANCHOR: follows GELUT's RenderStepped unanchor pattern.
+-- Only affects BaseParts inside the local player's current character.
 local function setAntiAnchorEnabled(enabled)
     antiAnchorEnabled = enabled
     config.keepUnanchor = enabled
@@ -4652,10 +4652,7 @@ local function setAntiAnchorEnabled(enabled)
 
     if enabled then
         antiAnchorConnection = RunService.RenderStepped:Connect(function()
-            if not mainUI or not mainUI.MainGui or not mainUI.MainGui.Parent
-                or not antiAnchorEnabled then
-                return
-            end
+            if not mainUI.MainGui.Parent or not antiAnchorEnabled then return end
 
             local character = LocalPlayer.Character
             if not character then return end
