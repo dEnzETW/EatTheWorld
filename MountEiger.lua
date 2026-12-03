@@ -653,37 +653,74 @@ function UI:Message(Title, Text, Time)
     end
 
     notification.Parent = notificationParent
+
+    -- Match each feature notification to the color of its panel folder.
+    local notificationFolderColors = {
+        ["Auto Claim"] = UI.Theme.Auto,
+        ["Auto Collect"] = UI.Theme.Auto,
+        ["Auto Eat"] = UI.Theme.Auto,
+        ["Auto Farm"] = UI.Theme.Auto,
+        ["Move Assist"] = UI.Theme.Auto,
+        ["Map Reveal"] = UI.Theme.Auto,
+        ["Hide Map"] = UI.Theme.Auto,
+
+        ["ESP"] = UI.Theme.Character,
+        ["Emotes"] = UI.Theme.Character,
+        ["Wall Clip"] = UI.Theme.Character,
+
+        ["Blink Grab"] = UI.Theme.Combat,
+        ["CS Grab"] = UI.Theme.Combat,
+        ["Flight"] = UI.Theme.Combat,
+        ["PlayerGrab"] = UI.Theme.Combat,
+        ["Ragdoll"] = UI.Theme.Combat,
+        ["Speed"] = UI.Theme.Combat,
+
+        ["Anti Anchor"] = UI.Theme.Defense,
+        ["Anti Fall"] = UI.Theme.Defense,
+        ["AntiGrab"] = UI.Theme.Defense,
+        ["Gravity Lock"] = UI.Theme.Defense,
+        ["GroundWalk"] = UI.Theme.Defense,
+        ["Invisibility"] = UI.Theme.Defense,
+        ["PlatGuard"] = UI.Theme.Defense,
+        ["Platform"] = UI.Theme.Defense,
+        ["SkyWalk"] = UI.Theme.Defense,
+        ["Unanchor"] = UI.Theme.Defense
+    }
+
+    local folderColor = notificationFolderColors[Title] or UI.Theme.Header
+
     local frame = Instance.new("Frame")
-    frame.Size = UDim2.new(0, 300, 0, 80)
+    frame.Size = UDim2.new(0, 230, 0, 58)
     frame.AnchorPoint = Vector2.new(1, 0)
-    frame.Position = UDim2.new(1, -10, 0, 10 + (notificationCount * 90))
-    frame.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-    frame.BackgroundTransparency = 0
+    frame.Position = UDim2.new(1, -10, 0, 10 + (notificationCount * 66))
+    frame.BackgroundColor3 = folderColor
+    frame.BackgroundTransparency = 0.85
     frame.BorderSizePixel = 0
     frame.Parent = notification
     local corner = Instance.new("UICorner")
     corner.CornerRadius = UDim.new(0, 8)
     corner.Parent = frame
     local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, 0, 0, 25)
+    title.Size = UDim2.new(1, -16, 0, 21)
+    title.Position = UDim2.new(0, 8, 0, 0)
     title.BackgroundTransparency = 1
     title.Text = Title
     title.Font = Enum.Font.SourceSansBold
-    title.TextSize = 16
+    title.TextSize = 12
     title.TextColor3 = Color3.fromRGB(255, 255, 255)
     title.Parent = frame
     local text = Instance.new("TextLabel")
-    text.Size = UDim2.new(1, 0, 1, -25)
-    text.Position = UDim2.new(0, 0, 0, 25)
+    text.Size = UDim2.new(1, -16, 1, -21)
+    text.Position = UDim2.new(0, 8, 0, 21)
     text.BackgroundTransparency = 1
     text.Text = Text
     text.Font = Enum.Font.SourceSans
-    text.TextSize = 14
+    text.TextSize = 11
     text.TextColor3 = Color3.fromRGB(200, 200, 200)
     text.TextWrapped = true
     text.Parent = frame
     TweenService:Create(frame, TweenInfo.new(0.2), {
-        BackgroundTransparency = 0
+        BackgroundTransparency = 0.85
     }):Play()
     task.delay(Time or 3, function()
         TweenService:Create(frame, TweenInfo.new(0.3), {
