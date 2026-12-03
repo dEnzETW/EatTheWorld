@@ -753,7 +753,10 @@ LocalPlayer.CharacterRemoving:Connect(function(oldCharacter)
         characterGeneration += 1
     end
 end)
-local mainUI
+-- Forward declaration: Message() must see the same local mainUI
+-- that is assigned when the dEnzCreator window is created below.
+local mainUI = nil
+
 -- Suppress feature ON/OFF popups while replacing an old instance.
 -- These are cleanup operations, not user-initiated feature changes.
 local suppressFeatureNotifications = false
@@ -762,15 +765,25 @@ local function Message(Title, Text, Time)
     if suppressFeatureNotifications then
         return
     end
+
+    -- Prefer the custom panel notification, but keep the Roblox fallback
+    -- available if the panel is not ready or its Message method errors.
     if mainUI then
-        mainUI:Message(Title, Text, Time)
-    else
+        local sent = pcall(function()
+            mainUI:Message(Title, Text, Time)
+        end)
+        if sent then
+            return
+        end
+    end
+
+    pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = Title,
             Text = Text,
             Duration = Time or 3
         })
-    end
+    end)
 end
 local function getRespawnPosition()
     local baseplate = Workspace:FindFirstChild("Baseplate")
@@ -2661,16 +2674,49 @@ local function CreateTeleportGrabUI()
     if not parented then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 
     local panel = Instance.new("Frame")
+    panel.Name = "BlinkGrabPanel"
     panel.Size = UDim2.fromOffset(150, 245)
     panel.Position = UDim2.new(0, 18, 0.3, 0)
     panel.BackgroundColor3 = UI.Theme.Background
     panel.BorderSizePixel = 0
+    panel.ClipsDescendants = true
     panel.Parent = gui
-    Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
+    Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 11)
     local stroke = Instance.new("UIStroke")
     stroke.Color = UI.Theme.Border
     stroke.Thickness = 2
+    stroke.Transparency = 0.12
     stroke.Parent = panel
+
+    -- Match PlayerGrab's 34px header, title treatment, and close control.
+    local header = Instance.new("Frame")
+    header.Name = "Header"
+    header.Size = UDim2.new(1, 0, 0, 34)
+    header.BackgroundColor3 = UI.Theme.Header
+    header.BorderSizePixel = 0
+    header.Active = true
+    header.Parent = panel
+    Instance.new("UICorner", header).CornerRadius = UDim.new(0, 10)
+    local headerFill = Instance.new("Frame")
+    headerFill.Position = UDim2.new(0, 0, 1, -9)
+    headerFill.Size = UDim2.new(1, 0, 0, 9)
+    headerFill.BackgroundColor3 = UI.Theme.Header
+    headerFill.BorderSizePixel = 0
+    headerFill.Parent = header
+
+    local reopen = Instance.new("TextButton")
+    reopen.Name = "ReopenBlinkGrab"
+    reopen.Position = UDim2.fromOffset(18, 70)
+    reopen.Size = UDim2.fromOffset(92, 28)
+    reopen.BackgroundColor3 = UI.Theme.Header
+    reopen.BorderSizePixel = 0
+    reopen.Text = "Blink Grab"
+    reopen.TextColor3 = UI.Theme.Text
+    reopen.Font = Enum.Font.GothamBold
+    reopen.TextSize = 10
+    reopen.Visible = false
+    reopen.Parent = gui
+    Instance.new("UICorner", reopen).CornerRadius = UDim.new(0, 8)
 
     local function makeLabel(text, y, height, size)
         local obj = Instance.new("TextLabel")
@@ -2687,8 +2733,30 @@ local function CreateTeleportGrabUI()
         return obj
     end
 
-    local title = makeLabel("dEnzCreator | JUMP FOLLOW V19", 8, 20, 9)
+    local title = Instance.new("TextLabel")
+    title.Name = "Title"
+    title.BackgroundTransparency = 1
+    title.Position = UDim2.fromOffset(10, 0)
+    title.Size = UDim2.new(1, -48, 1, 0)
+    title.Text = "Blink Grab"
+    title.TextColor3 = UI.Theme.Text
+    title.TextSize = 11
     title.Font = Enum.Font.GothamBold
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = header
+
+    local close = Instance.new("TextButton")
+    close.Name = "CloseButton"
+    close.Position = UDim2.new(1, -31, 0, 5)
+    close.Size = UDim2.fromOffset(25, 25)
+    close.BackgroundColor3 = UI.Theme.Row
+    close.BorderSizePixel = 0
+    close.Text = "×"
+    close.TextColor3 = UI.Theme.Text
+    close.Font = Enum.Font.GothamBold
+    close.TextSize = 16
+    close.Parent = header
+    Instance.new("UICorner", close).CornerRadius = UDim.new(0, 7)
 
     title.Active = true
     local dragging = false
@@ -2698,7 +2766,7 @@ local function CreateTeleportGrabUI()
     local inputChangedConnection = nil
     local inputEndedConnection = nil
 
-    title.InputBegan:Connect(function(input)
+    header.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
             or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true
@@ -2715,7 +2783,7 @@ local function CreateTeleportGrabUI()
         end
     end)
 
-    title.InputChanged:Connect(function(input)
+    header.InputChanged:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseMovement
             or input.UserInputType == Enum.UserInputType.Touch then
             dragInput = input
@@ -2819,6 +2887,18 @@ local function CreateTeleportGrabUI()
     end
 
     teleportGrabStop = stopRun
+
+    local closeConnection = close.Activated:Connect(function()
+        if running then
+            stopRun("OFF | Blink Grab panel closed")
+        end
+        panel.Visible = false
+        reopen.Visible = true
+    end)
+    local reopenConnection = reopen.Activated:Connect(function()
+        panel.Visible = true
+        reopen.Visible = false
+    end)
 
     local function sendGrabRequest()
         local replicatedStorage = game:GetService("ReplicatedStorage")
@@ -3048,6 +3128,14 @@ local function CreateTeleportGrabUI()
     teleportGrabCleanup = function()
         dragging = false
         UserInputService.MouseIconEnabled = true
+        if closeConnection then
+            closeConnection:Disconnect()
+            closeConnection = nil
+        end
+        if reopenConnection then
+            reopenConnection:Disconnect()
+            reopenConnection = nil
+        end
         if inputChangedConnection then
             inputChangedConnection:Disconnect()
             inputChangedConnection = nil
@@ -3525,7 +3613,6 @@ local function ToggleRagdoll()
         Message("Ragdoll", "Ragdoll disabled", 2)
     end
 end
-
 -- dEnzCreator PLAYER ESP | V2.2 card integrated into MountEiger Character section
 -- Card: 160x65 | Avatar 47x47 | Name 12 | Username 11 | Stats 9
 -- No standalone control panel; the existing MountEiger ESP toggle controls this module.
@@ -3913,11 +4000,28 @@ autoSection:CreateToggle("Auto Farm", function(enabled)
             end
         end
 
+        -- AutoFarm can pause the server during sell/error recovery.
+        -- Always request unpause when this worker is shutting down.
+        local function resumeServer()
+            pcall(function()
+                local eventsFolder = ReplicatedStorage:FindFirstChild("Events")
+                local settingsEvent = eventsFolder and eventsFolder:FindFirstChild("SetServerSettings")
+                if settingsEvent then
+                    settingsEvent:FireServer({
+                        Paused = false
+                    })
+                end
+            end)
+        end
+
         local function cleanup()
             if cleaned then return end
             cleaned = true
             autofarm = false
             autoCharGeneration += 1
+
+            -- Restore server state before returning control to manual play.
+            resumeServer()
 
             safeDisconnect(charAddConn)
             safeDisconnect(charRemovingConn)
