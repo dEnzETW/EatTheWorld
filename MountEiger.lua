@@ -1,4 +1,3 @@
--- MountEigerindo 4 Folders REV7 | Hybrid Status HUD (Drawing first, ScreenGui fallback)
 -- MountEiger dEnzCreator Safety Guard V5 — UPDATED
 -- Base: decoded MountEiger_SafetyGuard_V4_OBF_FIXED2.
 -- V5 update: Replace Instance; a new execution shuts down the prior registered instance.
@@ -4064,13 +4063,14 @@ autoSection:CreateToggle("Auto Farm", function(enabled)
                     local hourEarn = minuteEarn * 60
                     local dayEarn = hourEarn * 24
 
-                    if text then text.Text = ""
+                    local hudContent = ""
                         .. "\nRun Time: " .. string.format("%ih%im%is", hours, minutes % 60, seconds % 60)
                         .. "\nActual Time: " .. string.format("%im%is", eatMinutes % 60, eatSeconds % 60)
                         .. "\nEstimated Time: " .. string.format("%im%is", sellMinutes % 60, sellSeconds % 60)
                         .. "\nDaily Income: " .. dayEarn
                         .. "\nBlock Count: " .. numChunks
-                        .. "\nCandy Count: " .. candyEarnedTotal end
+                        .. "\nCandy Count: " .. candyEarnedTotal
+                    if text then pcall(function() text.Text = hudContent end) end
 
                     hum:ChangeState(Enum.HumanoidStateType.Physics)
                     grab:FireServer()
@@ -4160,18 +4160,18 @@ autoSection:CreateToggle("Auto Farm", function(enabled)
         end
 
         local ok, err = xpcall(function()
-            -- Hybrid HUD: prefer the original Drawing renderer (known to work in Delta),
-            -- then fall back to a standard Roblox ScreenGui/TextLabel (for executors
-            -- that do not expose Drawing). HUD failure must not stop AutoFarm.
-            local drawingOK = pcall(function()
-                assert(type(Drawing) == "table" and type(Drawing.new) == "function", "Drawing API unavailable")
-                local drawingText = Drawing.new("Text")
+            -- REV8 diagnostic HUD: retain the proven REV5 Drawing path first.
+            -- Only try a standard TextLabel if Drawing creation actually fails.
+            local drawingOK, drawingError = pcall(function()
+                local drawingAPI = Drawing
+                assert(drawingAPI and drawingAPI.new, "Drawing.new unavailable")
+                local drawingText = drawingAPI.new("Text")
                 drawingText.Outline = true
                 drawingText.OutlineColor = Color3.new(0, 0, 0)
                 drawingText.Color = Color3.new(1, 1, 1)
                 drawingText.Center = false
                 drawingText.Position = Vector2.new(64, 64)
-                drawingText.Text = ""
+                drawingText.Text = "\nHUD START - Drawing OK"
                 drawingText.Size = 14
                 drawingText.Visible = true
                 text = drawingText
@@ -4181,19 +4181,18 @@ autoSection:CreateToggle("Auto Farm", function(enabled)
             if not drawingOK then
                 local guiOK, guiError = pcall(function()
                     hudGui = Instance.new("ScreenGui")
-                    hudGui.Name = "dEnzCreatorAutoFarmHUD"
+                    hudGui.Name = "dEnzCreatorStatusHUD"
                     hudGui.ResetOnSpawn = false
                     hudGui.IgnoreGuiInset = true
                     hudGui.DisplayOrder = 100
                     hudGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-                    hudGui.Parent = PlayerGui
 
                     local label = Instance.new("TextLabel")
                     label.Name = "StatusText"
                     label.BackgroundTransparency = 1
                     label.BorderSizePixel = 0
                     label.Position = UDim2.fromOffset(64, 64)
-                    label.Size = UDim2.fromOffset(340, 140)
+                    label.Size = UDim2.fromOffset(360, 150)
                     label.Font = Enum.Font.Code
                     label.TextSize = 14
                     label.TextColor3 = Color3.new(1, 1, 1)
@@ -4202,17 +4201,29 @@ autoSection:CreateToggle("Auto Farm", function(enabled)
                     label.TextXAlignment = Enum.TextXAlignment.Left
                     label.TextYAlignment = Enum.TextYAlignment.Top
                     label.TextWrapped = false
-                    label.RichText = false
-                    label.Text = ""
-                    label.Active = true
+                    label.Text = "HUD START - GUI FALLBACK\nDrawing unavailable: " .. tostring(drawingError)
                     label.Parent = hudGui
+
+                    local parentOK = pcall(function() hudGui.Parent = PlayerGui end)
+                    if not parentOK or not hudGui.Parent then
+                        hudGui.Parent = CoreGui
+                    end
+                    assert(hudGui.Parent, "Could not parent HUD ScreenGui")
                     text = label
                     hudKind = "ScreenGui"
                 end)
                 if not guiOK then
-                    warn("[dEnzCreator] HUD renderers unavailable; AutoFarm continues without HUD: " .. tostring(guiError))
+                    warn("[dEnzCreator HUD] Drawing failed: " .. tostring(drawingError))
+                    warn("[dEnzCreator HUD] ScreenGui failed: " .. tostring(guiError))
                     if hudGui then pcall(function() hudGui:Destroy() end) end
                     hudGui, text, hudKind = nil, nil, nil
+                    pcall(function()
+                        game:GetService("StarterGui"):SetCore("SendNotification", {
+                            Title = "dEnzCreator HUD",
+                            Text = "HUD gagal dibuat. Drawing/GUI tidak tersedia.",
+                            Duration = 6
+                        })
+                    end)
                 end
             end
 
@@ -4220,53 +4231,24 @@ autoSection:CreateToggle("Auto Farm", function(enabled)
             local hudDragStart, hudStartPosition
 
             if text and hudKind == "Drawing" then
-                hudInputBeganConnection = UserInputService.InputBegan:Connect(function(input)
-                    local kind = input.UserInputType
-                    if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then return end
-                    local pos, bounds = input.Position, text.TextBounds
-                    local left, top = text.Position.X, text.Position.Y
-                    if pos.X >= left and pos.X <= left + math.max(bounds.X, 100)
-                        and pos.Y >= top and pos.Y <= top + math.max(bounds.Y, 24) then
-                        hudDragging, hudDragInput = true, input
-                        hudDragStart, hudStartPosition = Vector2.new(pos.X, pos.Y), text.Position
-                    end
-                end)
-                hudInputChangedConnection = UserInputService.InputChanged:Connect(function(input)
-                    if not hudDragging then return end
-                    local kind = input.UserInputType
-                    if kind == Enum.UserInputType.MouseMovement or kind == Enum.UserInputType.Touch then
-                        local delta = Vector2.new(input.Position.X, input.Position.Y) - hudDragStart
-                        text.Position = hudStartPosition + delta
-                    end
-                end)
-                hudInputEndedConnection = UserInputService.InputEnded:Connect(function(input)
-                    if input == hudDragInput or input.UserInputType == Enum.UserInputType.MouseButton1 then
-                        hudDragging, hudDragInput = false, nil
-                    end
-                end)
-            elseif text and hudKind == "ScreenGui" then
-                local dragOK, dragError = pcall(function()
+                pcall(function()
                     hudInputBeganConnection = UserInputService.InputBegan:Connect(function(input)
                         local kind = input.UserInputType
                         if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then return end
-                        local pos = input.Position
-                        local absPos, absSize = text.AbsolutePosition, text.AbsoluteSize
-                        if pos.X >= absPos.X and pos.X <= absPos.X + absSize.X
-                            and pos.Y >= absPos.Y and pos.Y <= absPos.Y + absSize.Y then
+                        local pos, bounds = input.Position, text.TextBounds
+                        local left, top = text.Position.X, text.Position.Y
+                        if pos.X >= left and pos.X <= left + math.max(bounds.X, 100)
+                            and pos.Y >= top and pos.Y <= top + math.max(bounds.Y, 24) then
                             hudDragging, hudDragInput = true, input
-                            hudDragStart = Vector2.new(pos.X, pos.Y)
-                            hudStartPosition = text.Position
+                            hudDragStart, hudStartPosition = Vector2.new(pos.X, pos.Y), text.Position
                         end
                     end)
                     hudInputChangedConnection = UserInputService.InputChanged:Connect(function(input)
-                        if not hudDragging or not text or not text.Parent then return end
+                        if not hudDragging then return end
                         local kind = input.UserInputType
                         if kind == Enum.UserInputType.MouseMovement or kind == Enum.UserInputType.Touch then
                             local delta = Vector2.new(input.Position.X, input.Position.Y) - hudDragStart
-                            text.Position = UDim2.new(
-                                hudStartPosition.X.Scale, hudStartPosition.X.Offset + delta.X,
-                                hudStartPosition.Y.Scale, hudStartPosition.Y.Offset + delta.Y
-                            )
+                            text.Position = hudStartPosition + delta
                         end
                     end)
                     hudInputEndedConnection = UserInputService.InputEnded:Connect(function(input)
@@ -4275,7 +4257,6 @@ autoSection:CreateToggle("Auto Farm", function(enabled)
                         end
                     end)
                 end)
-                if not dragOK then warn("[dEnzCreator] HUD drag setup failed: " .. tostring(dragError)) end
             end
 
             bedrock = Instance.new("Part")
