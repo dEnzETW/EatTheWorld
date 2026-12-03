@@ -1,10 +1,9 @@
--- MountEiger dEnzCreator Safety Guard V6 — Arceus HUD Compatibility
+-- MountEigerindo 4 Folders REV7 | Hybrid Status HUD (Drawing first, ScreenGui fallback)
+-- MountEiger dEnzCreator Safety Guard V5 — UPDATED
 -- Base: decoded MountEiger_SafetyGuard_V4_OBF_FIXED2.
 -- V5 update: Replace Instance; a new execution shuts down the prior registered instance.
 -- Integration: replaced TP Slam UI/process with manual PlayerGrab (130px, no follow/retry).
 -- PlayerGrab update: no origin save/return; one-shot teleport + fresh Grab trigger with short debounce.
--- V6: Replaced Drawing-based AutoFarm HUD with PlayerGui ScreenGui/TextLabel for executor compatibility.
--- HUD creation/update is isolated so HUD errors do not stop AutoFarm.
 -- UI folders: AutoFarm (6), Character (6), Combat (6), Defense (8).
 -- Header: dEnzCreator with collapse (-) and close (×) controls.
 -- Emergency Stop integration is intentionally omitted per user request.
@@ -1136,8 +1135,7 @@ local function loadCustomEmotes()
         table.insert(Emotes, {
             name = name,
             id = id,
-            icon = "rbxthumb://type=Asset&id=" .. id .. 
-"&w=150&h=150",
+            icon = "rbxthumb://type=Asset&id=" .. id .. "&w=150&h=150",
             price = price or 0,
             lastupdated = dateToUnix(date),
             sort = {}
@@ -1224,8 +1222,7 @@ addEmote("Sukuna-Aura-Farming", 73532860571147, 39, "Aug 08, 2025")
 addEmote("Party-Rocker", 96443347889042, 39, "Aug 08, 2025")
 addEmote("Vampire-Pose", 113919169704818, 39, "Aug 08, 2025")
 addEmote("Make-You-Mine", 97092824850945, 39, "Aug 08, 2025")
-addEmote("Gojo-Floating-Pose-The-Honored-One", 
-103040723950430, 39, "Aug 08, 2025")
+addEmote("Gojo-Floating-Pose-The-Honored-One", 103040723950430, 39, "Aug 08, 2025")
 addEmote("Possessed-Glitcher", 106370760824973, 39, "Aug 08, 2025")
 addEmote("Cute-Sit", 90244178386698, 39, "Aug 08, 2025")
 addEmote("KATSEYE-GNARLY", 133685484220846, 39, "Aug 08, 2025")
@@ -1288,8 +1285,7 @@ addEmote("Baby-Queen-Bouncy-Twirl", 14353423348, 39, "Aug 08, 2025")
 addEmote("KATSEYE-Gabriela-Megan", 98012296914799, 39, "Aug 08, 2025")
 addEmote("Flying-Pose-Emote", 97130179011866, 39, "Aug 08, 2025")
 addEmote("unnamed", 4849502101, 39, "Aug 08, 2025")
-addEmote("Stranger-Things-Vecna-Kill-Emote", 80981189893654, 
-39, "Aug 08, 2025")
+addEmote("Stranger-Things-Vecna-Kill-Emote", 80981189893654, 39, "Aug 08, 2025")
 addEmote("OG-Ishowspeed-Shake-Dance", 138386881919239, 39, "Aug 08, 2025")
 addEmote("Hear-Me-Now", 98466571496349, 39, "Aug 08, 2025")
 addEmote("Da-Hood-Stomp", 92237689732858, 39, "Aug 08, 2025")
@@ -1310,8 +1306,7 @@ addEmote("The-coolest-standing-pose-in-the-world", 110330632237517, 39, "Aug 08,
 addEmote("Spice-Jersey-Bounce", 126529053628312, 39, "Aug 08, 2025")
 addEmote("Needy-Stretch", 130329103860361, 39, "Aug 08, 2025")
 addEmote("Hear-Me-Now", 113116746603315, 39, "Aug 08, 2025")
-addEmote("Will-has-power-STRANGER-THINGS-5", 
-93772541546815, 39, "Aug 08, 2025")
+addEmote("Will-has-power-STRANGER-THINGS-5", 93772541546815, 39, "Aug 08, 2025")
 addEmote("Michael-Myers-Bounce-NEW-VERSION", 139749659598065, 39, "Aug 08, 2025")
 addEmote("Relax-Coin-Flip", 128000234046934, 39, "Aug 08, 2025")
 addEmote("NO-HANDS", 95664256018756, 39, "Aug 08, 2025")
@@ -1505,8 +1500,7 @@ addEmote("Big-Back-Baby-Boo", 122461225964217, 39, "Aug 08, 2025")
 addEmote("candy-cookie-chocolate-miku-teto", 121463501824419, 39, "Aug 08, 2025")
 addEmote("67", 136415352218982, 39, "Aug 08, 2025")
 addEmote("KATSEYE-TOUCH-CHEAP", 75916539353418, 39, "Aug 08, 2025")
-addEmote("Gojo-Floating-JJK-The-Honored-One", 91085159191582, 
-39, "Aug 08, 2025")
+addEmote("Gojo-Floating-JJK-The-Honored-One", 91085159191582, 39, "Aug 08, 2025")
 addEmote("Aura-RNG-Fly-Idle", 78755795767408, 39, "Aug 08, 2025")
 addEmote("super-shy-girly-idle-pose", 132436768198498, 39, "Aug 08, 2025")
 addEmote("Hug", 102822553233176, 39, "Aug 08, 2025")
@@ -1529,8 +1523,7 @@ addEmote("Panic-Run", 79338722896418, 39, "Aug 08, 2025")
 addEmote("Lag-Troll", 129699021535316, 39, "Aug 08, 2025")
 addEmote("AFK-Aura-Farm", 124573843932871, 39, "Aug 08, 2025")
 addEmote("how-did-he-hit-every-beat", 134311528115559, 39, "Aug 08, 2025")
-addEmote("Gojo-Pose-Floating", 125866557084286, 39, "Aug 08, 
-2025")
+addEmote("Gojo-Pose-Floating", 125866557084286, 39, "Aug 08, 2025")
 addEmote("Alibi-TikTok-Dance", 140278625941166, 39, "Aug 08, 2025")
 addEmote("L-Sitting-Pose", 140187771377253, 39, "Aug 08, 2025")
 addEmote("Sabrina-Carpenter-s-Manchild-Emote", 77684969500159, 39, "Aug 08, 2025")
@@ -1589,8 +1582,7 @@ addEmote("Run-R15-Fake-lag", 100297498958164, 39, "Aug 08, 2025")
 addEmote("Childish-Tantrum", 130575801528647, 39, "Aug 08, 2025")
 addEmote("La-anguila-hip-MEME", 103386082503086, 39, "Aug 08, 2025")
 addEmote("Obby-Head-Emote", 122814100170962, 39, "Aug 08, 2025")
-addEmote("Piccolo-Aura-Farm", 109174054880976, 39, "Aug 08, 
-2025")
+addEmote("Piccolo-Aura-Farm", 109174054880976, 39, "Aug 08, 2025")
 addEmote("Freak-me", 137894800082618, 39, "Aug 08, 2025")
 addEmote("NASA-ATEEZ", 85281009926245, 39, "Aug 08, 2025")
 addEmote("PangYa-Dance-3-0", 95926267112611, 39, "Aug 08, 2025")
@@ -1674,8 +1666,7 @@ addEmote("I-see-Kareem-Groove", 75367995814880, 39, "Aug 08, 2025")
 addEmote("cute-knee-sit-idle-pose", 72753598082403, 39, "Aug 08, 2025")
 addEmote("V-Pose-Tommy-Hilfiger", 10214418283, 39, "Aug 08, 2025")
 addEmote("Sit", 139621472081340, 39, "Aug 08, 2025")
-addEmote("Sonic-Waiting-Idle-Foot-Tapping", 111788328933019, 
-39, "Aug 08, 2025")
+addEmote("Sonic-Waiting-Idle-Foot-Tapping", 111788328933019, 39, "Aug 08, 2025")
 addEmote("CUTE-Catwalk-Walk-Girly", 131907146446807, 39, "Aug 08, 2025")
 addEmote("Realistic-Fake-Dead", 126053460371393, 39, "Aug 08, 2025")
 addEmote("Spice-Happy-Jumping", 133319600812587, 39, "Aug 08, 2025")
@@ -1718,8 +1709,7 @@ addEmote("Strutting-fashion-catwalk", 96086661098597, 39, "Aug 08, 2025")
 addEmote("Reze-Demon-bomb-Irish-Out-dance", 78554908864502, 39, "Aug 08, 2025")
 addEmote("Freddy-Fazbear", 77781675717382, 39, "Aug 08, 2025")
 addEmote("Katseye-Gnarly-Pop-Dance-Emote", 100829635809504, 39, "Aug 08, 2025")
-addEmote("Triple-Roundhouse-Kick", 107652660092239, 39, "Aug 
-08, 2025")
+addEmote("Triple-Roundhouse-Kick", 107652660092239, 39, "Aug 08, 2025")
 addEmote("NEW-MM2-Fake-Dead-Emote", 94192417394459, 39, "Aug 08, 2025")
 addEmote("unnamed", 3823158750, 39, "Aug 08, 2025")
 addEmote("Speakerman-Dance", 116622848811955, 39, "Aug 08, 2025")
@@ -1781,8 +1771,7 @@ addEmote("Graceful-idle-stand", 121368094576793, 39, "Aug 08, 2025")
 addEmote("Shake-A-lot", 126757061236585, 39, "Aug 08, 2025")
 addEmote("Billy-Bounce", 93450937830334, 39, "Aug 08, 2025")
 addEmote("Rakai-Dance", 132617851151069, 39, "Aug 08, 2025")
-addEmote("RAPID-FIRE-Gun-Morph", 73562814360939, 39, "Aug 
-08, 2025")
+addEmote("RAPID-FIRE-Gun-Morph", 73562814360939, 39, "Aug 08, 2025")
 addEmote("Sitting-Sad", 124300863605270, 39, "Aug 08, 2025")
 addEmote("flawless-stretch", 108365468911712, 39, "Aug 08, 2025")
 addEmote("SPIDERMAN-POSE", 112354510576428, 39, "Aug 08, 2025")
@@ -1885,8 +1874,7 @@ addEmote("e-Fly-Admin-Troll", 86509596528246, 39, "Aug 08, 2025")
 addEmote("Piggyback-Ride-V1-MATCHING", 123355126614341, 39, "Aug 08, 2025")
 addEmote("Voy-todo-de-LV", 135700126407255, 39, "Aug 08, 2025")
 addEmote("Sukuna-Aura-Pose", 122409062451923, 39, "Aug 08, 2025")
-addEmote("Six-Little-Eggs-Groove", 123988879773845, 39, "Aug 08, 
-2025")
+addEmote("Six-Little-Eggs-Groove", 123988879773845, 39, "Aug 08, 2025")
 addEmote("OneyPlays-Dance", 111085939371731, 39, "Aug 08, 2025")
 addEmote("Metal-Sonic-Idle-Foot-Tapping", 94335035674143, 39, "Aug 08, 2025")
 addEmote("Lightning-kicks", 73314763197767, 39, "Aug 08, 2025")
@@ -1927,8 +1915,7 @@ addEmote("Billy-Bounce-2-0", 79167827943499, 39, "Aug 08, 2025")
 addEmote("MM2-Dead-Troll", 95877955786500, 39, "Aug 08, 2025")
 addEmote("I-WANNA-RUN-AWAY", 96361347184349, 39, "Aug 08, 2025")
 addEmote("Mannrobics-TF2", 83702306317443, 39, "Aug 08, 2025")
-addEmote("MM2-fake-dead-troll", 110508042978165, 39, "Aug 08, 
-2025")
+addEmote("MM2-fake-dead-troll", 110508042978165, 39, "Aug 08, 2025")
 addEmote("Naoyas-Hair-Flick-Jujutsu-Kaisen", 133934304718353, 39, "Aug 08, 2025")
 addEmote("Nonchalant-Aura-Filled-Dance", 80035199697503, 39, "Aug 08, 2025")
 addEmote("unnamed", 4849499887, 39, "Aug 08, 2025")
@@ -1951,8 +1938,7 @@ addEmote("Yuji-Itadori-vs-Mahito-Skyfall-Walk-Sukuna-Gojo", 107775678918392, 39,
 addEmote("Forsaken-c00lkidd-Walk", 103108206614856, 39, "Aug 08, 2025")
 addEmote("Knife-ENHYPEN", 103137318710787, 39, "Aug 08, 2025")
 addEmote("Gnarly-Gang-Gang-Gang-Dance", 79596845539490, 39, "Aug 08, 2025")
-addEmote("Cute-Bouncy-Needy-Shake-Dance", 92213847369194, 
-39, "Aug 08, 2025")
+addEmote("Cute-Bouncy-Needy-Shake-Dance", 92213847369194, 39, "Aug 08, 2025")
 addEmote("R6-Subject-Three-Forsaken", 95568556018445, 39, "Aug 08, 2025")
 addEmote("LIMITED-Relaxed-Float-Aura", 110591390100768, 39, "Aug 08, 2025")
 addEmote("Stranger-Things", 71912141865439, 39, "Aug 08, 2025")
@@ -2039,8 +2025,7 @@ addEmote("Dab-Classic", 10293847566547, 39, "Aug 08, 2025")
         end)
         randomButton.Parent = Frame
         for i, Emote in pairs(Emotes) do
-            if not actionPackEnabled or thisGeneration ~= 
-actionPackGeneration then return end
+            if not actionPackEnabled or thisGeneration ~= actionPackGeneration then return end
             pcall(function()
                 Description:AddEmote(Emote.name, Emote.id)
             end)
@@ -2102,8 +2087,7 @@ actionPackGeneration then return end
                     writefile("FavoritedEmotes.txt", HttpService:JSONEncode(FavoritedEmotes))
                 end)
                 if FavoritesFrame.Visible then
-                    EmoteButton.Visible = table.find(FavoritedEmotes, 
-Emote.id) ~= nil
+                    EmoteButton.Visible = table.find(FavoritedEmotes, Emote.id) ~= nil
                 end
             end)
         end
@@ -2316,8 +2300,7 @@ local function escapeStep()
             local otherRoot = otherCharacter and otherCharacter:FindFirstChild("HumanoidRootPart")
             local otherHumanoid = otherCharacter and otherCharacter:FindFirstChildOfClass("Humanoid")
             if otherRoot and otherHumanoid and otherHumanoid.Health > 0
-                and (otherRoot.Position - root.Position).Magnitude <= 
-ESCAPE_TRIGGER_DISTANCE then
+                and (otherRoot.Position - root.Position).Magnitude <= ESCAPE_TRIGGER_DISTANCE then
                 escapeBusy = true
                 escapeLastAt = now
                 local destination = chooseEscapePosition(root.Position)
@@ -3210,8 +3193,7 @@ local function CreatePlayerGrabUI()
     }, list)
 
     -- Fixed floating Grab control: black translucent circle, oversized silver gesture icon,
-    -- and dEnzCreator-purple double ring. Position is intentionally 
-locked.
+    -- and dEnzCreator-purple double ring. Position is intentionally locked.
     local grabPurple = Color3.fromRGB(157, 105, 255)
     local floatingOuterRing = make("Frame", {
         Name = "FloatingGrabOuterPurpleRing", AnchorPoint = Vector2.new(1, 0),
@@ -3373,8 +3355,7 @@ locked.
         rowButtons = {}
         local roster, seenUserIds = {}, {}
         for _, player in ipairs(Players:GetPlayers()) do
-            if player ~= LocalPlayer and not 
-seenUserIds[player.UserId] then
+            if player ~= LocalPlayer and not seenUserIds[player.UserId] then
                 seenUserIds[player.UserId] = true
                 table.insert(roster, player)
             end
@@ -3837,8 +3818,7 @@ end
 for _, obj in ipairs(Workspace:GetDescendants()) do
     registerCandyLoot(obj)
 end
-candyLootAddedConnection = 
-Workspace.DescendantAdded:Connect(registerCandyLoot)
+candyLootAddedConnection = Workspace.DescendantAdded:Connect(registerCandyLoot)
 candyLootRemovingConnection = Workspace.DescendantRemoving:Connect(unregisterCandyLoot)
 
 local function canCollectCandy(item)
@@ -3867,6 +3847,7 @@ autoSection:CreateToggle("Auto Farm", function(enabled)
     coroutine.wrap(function()
         local text
         local hudGui
+        local hudKind = nil
         local bedrock
         local autoConn
         local autoDiedConn
@@ -3931,8 +3912,7 @@ autoSection:CreateToggle("Auto Farm", function(enabled)
                 pcall(function() map.Parent = originalMapParent end)
             end
             if chunks and chunks.Parent ~= originalChunksParent then
-                pcall(function() chunks.Parent = originalChunksParent 
-end)
+                pcall(function() chunks.Parent = originalChunksParent end)
             end
         end
 
@@ -3972,11 +3952,16 @@ end)
             hudInputChangedConnection = nil
             hudInputEndedConnection = nil
 
-            if hudGui then
-                pcall(function() hudGui:Destroy() end)
-                hudGui = nil
+            if text then
+                if hudKind == "Drawing" then
+                    pcall(function() text:Remove() end)
+                else
+                    pcall(function() text:Destroy() end)
+                end
+                text = nil
             end
-            text = nil
+            if hudGui then pcall(function() hudGui:Destroy() end); hudGui = nil end
+            hudKind = nil
             activeAutoCharacter = nil
         end
 
@@ -4024,8 +4009,7 @@ end)
             local events = waitForCharacterChild(char, "Events", thisGeneration, char, 8)
 
             if not hum or not root or not size or not events then
-                warn("[MountEiger Safety Guard V4] AutoFarm: 
-character setup timed out; waiting for next character")
+                warn("[MountEiger Safety Guard V4] AutoFarm: character setup timed out; waiting for next character")
                 return
             end
 
@@ -4075,23 +4059,18 @@ character setup timed out; waiting for next character")
                     local sellTime = addAmount / 2
                     local sellMinutes = math.floor(sellTime / 60)
                     local sellSeconds = math.floor(sellTime)
-                    local secondEarn = 
-math.floor(((LocalPlayer.Upgrades.MaxSize.Value + 0.5) ^ 2 - 0.25) / 2 * 100 / sellTime)
+                    local secondEarn = math.floor(((LocalPlayer.Upgrades.MaxSize.Value + 0.5) ^ 2 - 0.25) / 2 * 100 / sellTime)
                     local minuteEarn = secondEarn * 60
                     local hourEarn = minuteEarn * 60
                     local dayEarn = hourEarn * 24
 
-                    if text and text.Parent then
-                        pcall(function()
-                            text.Text = ""
-                                .. "\nRun Time: " .. string.format("%ih%im%is", hours, minutes % 60, seconds % 60)
-                                .. "\nActual Time: " .. string.format("%im%is", eatMinutes % 60, eatSeconds % 60)
-                                .. "\nEstimated Time: " .. string.format("%im%is", sellMinutes % 60, sellSeconds % 60)
-                                .. "\nDaily Income: " .. dayEarn
-                                .. "\nBlock Count: " .. numChunks
-                                .. "\nCandy Count: " .. candyEarnedTotal
-                        end)
-                    end
+                    if text then text.Text = ""
+                        .. "\nRun Time: " .. string.format("%ih%im%is", hours, minutes % 60, seconds % 60)
+                        .. "\nActual Time: " .. string.format("%im%is", eatMinutes % 60, eatSeconds % 60)
+                        .. "\nEstimated Time: " .. string.format("%im%is", sellMinutes % 60, sellSeconds % 60)
+                        .. "\nDaily Income: " .. dayEarn
+                        .. "\nBlock Count: " .. numChunks
+                        .. "\nCandy Count: " .. candyEarnedTotal end
 
                     hum:ChangeState(Enum.HumanoidStateType.Physics)
                     grab:FireServer()
@@ -4181,47 +4160,91 @@ math.floor(((LocalPlayer.Upgrades.MaxSize.Value + 0.5) ^ 2 - 0.25) / 2 * 100 / s
         end
 
         local ok, err = xpcall(function()
-            -- Standard Roblox GUI HUD: avoids executor-specific Drawing API.
-            -- HUD creation is isolated so unsupported GUI behavior cannot abort AutoFarm.
-            local hudOK, hudError = pcall(function()
-                hudGui = Instance.new("ScreenGui")
-                hudGui.Name = "dEnzCreatorAutoFarmHUD"
-                hudGui.ResetOnSpawn = false
-                hudGui.IgnoreGuiInset = true
-                hudGui.DisplayOrder = 100
-                hudGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-                hudGui.Parent = PlayerGui
-
-                text = Instance.new("TextLabel")
-                text.Name = "StatusText"
-                text.BackgroundTransparency = 1
-                text.BorderSizePixel = 0
-                text.Position = UDim2.fromOffset(64, 64)
-                text.Size = UDim2.fromOffset(330, 132)
-                text.AutomaticSize = Enum.AutomaticSize.None
-                text.Font = Enum.Font.Code
-                text.TextSize = 14
-                text.TextColor3 = Color3.new(1, 1, 1)
-                text.TextStrokeColor3 = Color3.new(0, 0, 0)
-                text.TextStrokeTransparency = 0
-                text.TextXAlignment = Enum.TextXAlignment.Left
-                text.TextYAlignment = Enum.TextYAlignment.Top
-                text.TextWrapped = false
-                text.RichText = false
-                text.Text = ""
-                text.Active = true
-                text.Parent = hudGui
+            -- Hybrid HUD: prefer the original Drawing renderer (known to work in Delta),
+            -- then fall back to a standard Roblox ScreenGui/TextLabel (for executors
+            -- that do not expose Drawing). HUD failure must not stop AutoFarm.
+            local drawingOK = pcall(function()
+                assert(type(Drawing) == "table" and type(Drawing.new) == "function", "Drawing API unavailable")
+                local drawingText = Drawing.new("Text")
+                drawingText.Outline = true
+                drawingText.OutlineColor = Color3.new(0, 0, 0)
+                drawingText.Color = Color3.new(1, 1, 1)
+                drawingText.Center = false
+                drawingText.Position = Vector2.new(64, 64)
+                drawingText.Text = ""
+                drawingText.Size = 14
+                drawingText.Visible = true
+                text = drawingText
+                hudKind = "Drawing"
             end)
-            if not hudOK then
-                warn("[dEnzCreator] AutoFarm HUD could not be created: " .. tostring(hudError))
-                if hudGui then pcall(function() hudGui:Destroy() end) end
-                hudGui, text = nil, nil
+
+            if not drawingOK then
+                local guiOK, guiError = pcall(function()
+                    hudGui = Instance.new("ScreenGui")
+                    hudGui.Name = "dEnzCreatorAutoFarmHUD"
+                    hudGui.ResetOnSpawn = false
+                    hudGui.IgnoreGuiInset = true
+                    hudGui.DisplayOrder = 100
+                    hudGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+                    hudGui.Parent = PlayerGui
+
+                    local label = Instance.new("TextLabel")
+                    label.Name = "StatusText"
+                    label.BackgroundTransparency = 1
+                    label.BorderSizePixel = 0
+                    label.Position = UDim2.fromOffset(64, 64)
+                    label.Size = UDim2.fromOffset(340, 140)
+                    label.Font = Enum.Font.Code
+                    label.TextSize = 14
+                    label.TextColor3 = Color3.new(1, 1, 1)
+                    label.TextStrokeColor3 = Color3.new(0, 0, 0)
+                    label.TextStrokeTransparency = 0
+                    label.TextXAlignment = Enum.TextXAlignment.Left
+                    label.TextYAlignment = Enum.TextYAlignment.Top
+                    label.TextWrapped = false
+                    label.RichText = false
+                    label.Text = ""
+                    label.Active = true
+                    label.Parent = hudGui
+                    text = label
+                    hudKind = "ScreenGui"
+                end)
+                if not guiOK then
+                    warn("[dEnzCreator] HUD renderers unavailable; AutoFarm continues without HUD: " .. tostring(guiError))
+                    if hudGui then pcall(function() hudGui:Destroy() end) end
+                    hudGui, text, hudKind = nil, nil, nil
+                end
             end
 
             local hudDragging, hudDragInput = false, nil
             local hudDragStart, hudStartPosition
 
-            if text then
+            if text and hudKind == "Drawing" then
+                hudInputBeganConnection = UserInputService.InputBegan:Connect(function(input)
+                    local kind = input.UserInputType
+                    if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then return end
+                    local pos, bounds = input.Position, text.TextBounds
+                    local left, top = text.Position.X, text.Position.Y
+                    if pos.X >= left and pos.X <= left + math.max(bounds.X, 100)
+                        and pos.Y >= top and pos.Y <= top + math.max(bounds.Y, 24) then
+                        hudDragging, hudDragInput = true, input
+                        hudDragStart, hudStartPosition = Vector2.new(pos.X, pos.Y), text.Position
+                    end
+                end)
+                hudInputChangedConnection = UserInputService.InputChanged:Connect(function(input)
+                    if not hudDragging then return end
+                    local kind = input.UserInputType
+                    if kind == Enum.UserInputType.MouseMovement or kind == Enum.UserInputType.Touch then
+                        local delta = Vector2.new(input.Position.X, input.Position.Y) - hudDragStart
+                        text.Position = hudStartPosition + delta
+                    end
+                end)
+                hudInputEndedConnection = UserInputService.InputEnded:Connect(function(input)
+                    if input == hudDragInput or input.UserInputType == Enum.UserInputType.MouseButton1 then
+                        hudDragging, hudDragInput = false, nil
+                    end
+                end)
+            elseif text and hudKind == "ScreenGui" then
                 local dragOK, dragError = pcall(function()
                     hudInputBeganConnection = UserInputService.InputBegan:Connect(function(input)
                         local kind = input.UserInputType
@@ -4235,7 +4258,6 @@ math.floor(((LocalPlayer.Upgrades.MaxSize.Value + 0.5) ^ 2 - 0.25) / 2 * 100 / s
                             hudStartPosition = text.Position
                         end
                     end)
-
                     hudInputChangedConnection = UserInputService.InputChanged:Connect(function(input)
                         if not hudDragging or not text or not text.Parent then return end
                         local kind = input.UserInputType
@@ -4247,16 +4269,13 @@ math.floor(((LocalPlayer.Upgrades.MaxSize.Value + 0.5) ^ 2 - 0.25) / 2 * 100 / s
                             )
                         end
                     end)
-
                     hudInputEndedConnection = UserInputService.InputEnded:Connect(function(input)
                         if input == hudDragInput or input.UserInputType == Enum.UserInputType.MouseButton1 then
                             hudDragging, hudDragInput = false, nil
                         end
                     end)
                 end)
-                if not dragOK then
-                    warn("[dEnzCreator] AutoFarm HUD drag setup failed: " .. tostring(dragError))
-                end
+                if not dragOK then warn("[dEnzCreator] HUD drag setup failed: " .. tostring(dragError)) end
             end
 
             bedrock = Instance.new("Part")
@@ -4501,8 +4520,7 @@ autoSection:CreateToggle("Move Assist", function(enabled)
     farmMoving = enabled
     config.farmMoving = enabled
     autoSaveConfig()
-    Message("Move Assist", enabled and "Move Assist enabled" or 
-"Move Assist disabled", 2)
+    Message("Move Assist", enabled and "Move Assist enabled" or "Move Assist disabled", 2)
 end)
 autoSection:CreateToggle("Map Reveal", function(enabled)
     showMap = enabled
@@ -4897,8 +4915,7 @@ figureSection:CreateToggle("Invisibility", function(enabled)
         connections[3] = player.CharacterAdded:Connect(function(newCharacter)
             isInvisible = false
             parts = {}
-            local newHumanoid = 
-newCharacter:WaitForChild("Humanoid")
+            local newHumanoid = newCharacter:WaitForChild("Humanoid")
             local newRootPart = newCharacter:WaitForChild("HumanoidRootPart")
             humanoid = newHumanoid
             rootPart = newRootPart
@@ -5183,8 +5200,7 @@ local function setPlatformSafetyEnabled(enabled, saveState)
             Message("PlatGuard", "PlatGuard enabled", 2)
         else
             platformSafetyEnabled = false
-            Message("PlatGuard", "Character is not ready; PlatGuard 
-remains OFF", 3)
+            Message("PlatGuard", "Character is not ready; PlatGuard remains OFF", 3)
         end
     else
         removePlatformSafety()
@@ -5242,8 +5258,7 @@ local function setRunSpeedEnabled(enabled)
 
             local character = LocalPlayer.Character
             local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-            local root = character and 
-character:FindFirstChild("HumanoidRootPart")
+            local root = character and character:FindFirstChild("HumanoidRootPart")
 
             if humanoid and root and humanoid.Health > 0 then
                 root.Anchored = false
@@ -5548,8 +5563,7 @@ local function groundWalkStart()
     groundWalkSavedPosition = root.Position
     groundWalkRootWasAnchored = root.Anchored
 
-    local targetPivot = groundWalkSavedPivot + Vector3.new(0, 
--GROUND_TELEPORT_DEPTH, 0)
+    local targetPivot = groundWalkSavedPivot + Vector3.new(0, -GROUND_TELEPORT_DEPTH, 0)
     local ok = pcall(function()
         character:PivotTo(targetPivot)
     end)
@@ -5816,8 +5830,7 @@ local function dEnzCreatorShutdownPreviousInstance()
 
     -- Disconnect known long-lived connections owned by this script.
     local ownedConnections = {
-        cubeLootHeartbeatConnection, cubeLootAddedConnection, 
-cubeLootRemovingConnection,
+        cubeLootHeartbeatConnection, cubeLootAddedConnection, cubeLootRemovingConnection,
         candyLootAddedConnection, candyLootRemovingConnection, antiAnchorConnection,
         antiFallConnection, escapeConnection, gravityLockConnection,
         runSpeedConnection, wallClipConnection, skyWalkHeartbeat, continuousGrabConnection
