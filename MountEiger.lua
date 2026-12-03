@@ -1,7 +1,9 @@
 -- MountEiger dEnzCreator Safety Guard V5 — UPDATED
 -- Base: decoded MountEiger_SafetyGuard_V4_OBF_FIXED2.
 -- V5 update: Replace Instance; a new execution shuts down the prior registered instance.
--- Integration: replaced TP Slam UI/process with manual GrabPlayer (130px, no follow/retry).
+-- Integration: replaced TP Slam UI/process with manual PlayerGrab (130px, no follow/retry).
+-- PlayerGrab update: no origin save/return; one-shot teleport + fresh Grab trigger with short debounce.
+-- UI folders: AutoFarm (6), Character (6), Combat (6), Defense (8).
 -- Header: dEnzCreator with collapse (-) and close (×) controls.
 -- Emergency Stop integration is intentionally omitted per user request.
 -- Original V2 and V4 source files remain untouched.
@@ -137,7 +139,7 @@ local config = {
     autoeat = false,
     keepUnanchor = false,
     antiFallEnabled = false,
-    slippageEliminationEnabled = false,
+    escapeEnabled = false,
     gravityLockEnabled = false,
     platformEnabled = false
 }
@@ -225,8 +227,9 @@ UI.Theme = {
     Muted = Color3.fromRGB(190, 197, 220),
     Off = Color3.fromRGB(15, 20, 43),
     Auto = Color3.fromRGB(17, 103, 190),
-    Player = Color3.fromRGB(88, 35, 177),
-    Other = Color3.fromRGB(48, 66, 103),
+    Character = Color3.fromRGB(88, 35, 177),
+    Combat = Color3.fromRGB(150, 58, 76),
+    Defense = Color3.fromRGB(48, 66, 103),
     Row = Color3.fromRGB(17, 22, 48)
 }
 function UI:NewWindow(title)
@@ -411,13 +414,15 @@ function UI:NewSection(title)
     section.Frame = Instance.new("Frame")
     section.Frame.Size = UDim2.new(1, 0, 0, 36)
     section.Frame.Position = UDim2.new(0, 0, 0, self.CurrentY)
-    local sectionColor = UI.Theme.Other
-    if title == "Auto" then
+    local sectionColor = UI.Theme.Defense
+    if title == "AutoFarm" then
         sectionColor = UI.Theme.Auto
     elseif title == "Character" then
-        sectionColor = UI.Theme.Player
-    elseif title == "Other" then
-        sectionColor = UI.Theme.Other
+        sectionColor = UI.Theme.Character
+    elseif title == "Combat" then
+        sectionColor = UI.Theme.Combat
+    elseif title == "Defense" then
+        sectionColor = UI.Theme.Defense
     end
     section.Frame.BackgroundColor3 = sectionColor
     section.Frame.Parent = self.MenuContainer
@@ -553,9 +558,10 @@ function UI:NewSection(title)
         btnText.BackgroundTransparency = 1
         btnText.Text = text
         btnText.Font = Enum.Font.GothamMedium
-        btnText.TextSize = 14
+        btnText.TextSize = (#text >= 12) and 12 or 14
         btnText.TextColor3 = Color3.fromRGB(255, 255, 255)
         btnText.TextXAlignment = Enum.TextXAlignment.Center
+        btnText.TextTruncate = Enum.TextTruncate.None
         btnText.Parent = btn
         local toggleState = false
         btn.MouseButton1Click:Connect(function()
@@ -633,40 +639,92 @@ function UI:NewSection(title)
 end
 function UI:Message(Title, Text, Time)
     local notification = Instance.new("ScreenGui")
-    notification.Name = "Notification_" .. math.random(1000, 9999)
-    notification.Parent = syn and CoreGui or PlayerGui
+    notification.Name = "Notification_" .. tostring(math.random(1000, 9999))
+    notification.ResetOnSpawn = false
+    notification.IgnoreGuiInset = true
+    notification.DisplayOrder = 1000
+
+    local notificationParent = (syn and CoreGui) or PlayerGui
+    local notificationCount = 0
+    for _, child in ipairs(notificationParent:GetChildren()) do
+        if child:IsA("ScreenGui") and string.sub(child.Name, 1, 13) == "Notification_" then
+            notificationCount += 1
+        end
+    end
+
+    notification.Parent = notificationParent
+
+    -- Match each feature notification to the color of its panel folder.
+    local notificationFolderColors = {
+        ["Auto Claim"] = UI.Theme.Auto,
+        ["Auto Collect"] = UI.Theme.Auto,
+        ["Auto Eat"] = UI.Theme.Auto,
+        ["Auto Farm"] = UI.Theme.Auto,
+        ["Move Assist"] = UI.Theme.Auto,
+        ["Map Reveal"] = UI.Theme.Auto,
+        ["Hide Map"] = UI.Theme.Auto,
+
+        ["ESP"] = UI.Theme.Character,
+        ["Emotes"] = UI.Theme.Character,
+        ["Wall Clip"] = UI.Theme.Character,
+
+        ["Blink Grab"] = UI.Theme.Combat,
+        ["CS Grab"] = UI.Theme.Combat,
+        ["Flight"] = UI.Theme.Combat,
+        ["PlayerGrab"] = UI.Theme.Combat,
+        ["Ragdoll"] = UI.Theme.Combat,
+        ["Speed"] = UI.Theme.Combat,
+
+        ["Anti Anchor"] = UI.Theme.Defense,
+        ["Anti Fall"] = UI.Theme.Defense,
+        ["AntiGrab"] = UI.Theme.Defense,
+        ["Gravity Lock"] = UI.Theme.Defense,
+        ["GroundWalk"] = UI.Theme.Defense,
+        ["Invisibility"] = UI.Theme.Defense,
+        ["PlatGuard"] = UI.Theme.Defense,
+        ["Platform"] = UI.Theme.Defense,
+        ["SkyWalk"] = UI.Theme.Defense,
+        ["Unanchor"] = UI.Theme.Defense
+    }
+
+    local folderColor = notificationFolderColors[Title] or UI.Theme.Header
+
     local frame = Instance.new("Frame")
-    frame.Size = UDim2.new(0, 300, 0, 80)
-    frame.Position = UDim2.new(1, -310, 0, 10 + (#notification.Parent:GetChildren() * 90))
-    frame.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+    frame.Size = UDim2.new(0, 230, 0, 58)
+    frame.AnchorPoint = Vector2.new(1, 0)
+    frame.Position = UDim2.new(1, -10, 0, 10 + (notificationCount * 66))
+    frame.BackgroundColor3 = folderColor
+    frame.BackgroundTransparency = 0.85
+    frame.BorderSizePixel = 0
     frame.Parent = notification
     local corner = Instance.new("UICorner")
     corner.CornerRadius = UDim.new(0, 8)
     corner.Parent = frame
     local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, 0, 0, 25)
+    title.Size = UDim2.new(1, -16, 0, 21)
+    title.Position = UDim2.new(0, 8, 0, 0)
     title.BackgroundTransparency = 1
     title.Text = Title
     title.Font = Enum.Font.SourceSansBold
-    title.TextSize = 16
+    title.TextSize = 12
     title.TextColor3 = Color3.fromRGB(255, 255, 255)
     title.Parent = frame
     local text = Instance.new("TextLabel")
-    text.Size = UDim2.new(1, 0, 1, -25)
-    text.Position = UDim2.new(0, 0, 0, 25)
+    text.Size = UDim2.new(1, -16, 1, -21)
+    text.Position = UDim2.new(0, 8, 0, 21)
     text.BackgroundTransparency = 1
     text.Text = Text
     text.Font = Enum.Font.SourceSans
-    text.TextSize = 14
+    text.TextSize = 11
     text.TextColor3 = Color3.fromRGB(200, 200, 200)
     text.TextWrapped = true
     text.Parent = frame
     TweenService:Create(frame, TweenInfo.new(0.2), {
-        Transparency = 0
+        BackgroundTransparency = 0.85
     }):Play()
     task.delay(Time or 3, function()
         TweenService:Create(frame, TweenInfo.new(0.3), {
-            Transparency = 1
+            BackgroundTransparency = 1
         }):Play()
         task.wait(0.3)
         notification:Destroy()
@@ -683,11 +741,17 @@ local antiFallConnection = nil
 local farmMoving = config.farmMoving
 local showMap = config.showMap
 local autoeat = config.autoeat
-local slippageEliminationEnabled = config.slippageEliminationEnabled
-local slippageConnection = nil
-local currentVelocity = Vector3.new(0, 0, 0)
-local ACCELERATION = 0.2
-local DECELERATION = 0.15
+-- AntiGrab: react only when another player is extremely close.
+local escapeEnabled = config.escapeEnabled == true
+local escapeConnection = nil
+local escapeBusy = false
+local escapeLastAt = 0
+local escapeRecentPositions = {}
+local ESCAPE_TRIGGER_DISTANCE = 20
+local ESCAPE_COOLDOWN = 0.15
+local ESCAPE_MIN_RADIUS = 120
+local ESCAPE_MAX_RADIUS = 260
+local ESCAPE_RECENT_LIMIT = 6
 local gravityLockEnabled = config.gravityLockEnabled
 local gravityLockConnection = nil
 local grabPlayerUI = nil
@@ -741,6 +805,10 @@ LocalPlayer.CharacterRemoving:Connect(function(oldCharacter)
         characterGeneration += 1
     end
 end)
+-- Forward declaration: Message() must see the same local mainUI
+-- that is assigned when the dEnzCreator window is created below.
+local mainUI = nil
+
 -- Suppress feature ON/OFF popups while replacing an old instance.
 -- These are cleanup operations, not user-initiated feature changes.
 local suppressFeatureNotifications = false
@@ -749,15 +817,25 @@ local function Message(Title, Text, Time)
     if suppressFeatureNotifications then
         return
     end
+
+    -- Prefer the custom panel notification, but keep the Roblox fallback
+    -- available if the panel is not ready or its Message method errors.
     if mainUI then
-        mainUI:Message(Title, Text, Time)
-    else
+        local sent = pcall(function()
+            mainUI:Message(Title, Text, Time)
+        end)
+        if sent then
+            return
+        end
+    end
+
+    pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = Title,
             Text = Text,
             Duration = Time or 3
         })
-    end
+    end)
 end
 local function getRespawnPosition()
     local baseplate = Workspace:FindFirstChild("Baseplate")
@@ -767,16 +845,51 @@ local function getRespawnPosition()
         return Vector3.new(0, 40, 0), 0
     end
 end
+-- Action Pack owns every external connection and can be fully stopped.
+local actionPackEnabled = false
+local actionPackGeneration = 0
+local actionPackGui = nil
+local actionPackConnections = {}
+local actionPackInputConnection = nil
+local function disconnectActionPack()
+    actionPackEnabled = false
+    actionPackGeneration += 1
+    local ContextActionService = game:GetService("ContextActionService")
+    pcall(function() ContextActionService:UnbindCoreAction("Emote Menu") end)
+    if actionPackInputConnection then
+        pcall(function() actionPackInputConnection:Disconnect() end)
+        actionPackInputConnection = nil
+    end
+    for _, connection in ipairs(actionPackConnections) do
+        if connection and connection.Connected then
+            pcall(function() connection:Disconnect() end)
+        end
+    end
+    table.clear(actionPackConnections)
+    if actionPackGui then
+        pcall(function() actionPackGui:Destroy() end)
+        actionPackGui = nil
+    else
+        pcall(function()
+            local old = game:GetService("CoreGui"):FindFirstChild("Emotes")
+            if old then old:Destroy() end
+        end)
+    end
+end
+
 local function loadCustomEmotes()
+    if actionPackEnabled then return end
+    disconnectActionPack()
+    actionPackEnabled = true
+    actionPackGeneration += 1
+    local thisGeneration = actionPackGeneration
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Wait!",
         Text = "Please Wait, it just loading the button",
         Duration = 15
     })
-    if game:GetService("CoreGui"):FindFirstChild("Emotes") then
-        game:GetService("CoreGui"):FindFirstChild("Emotes"):Destroy()
-    end
-    wait(1)
+    task.wait(0.15)
+    if not actionPackEnabled or thisGeneration ~= actionPackGeneration then return end
     local ContextActionService = game:GetService("ContextActionService")
     local HttpService = game:GetService("HttpService")
     local GuiService = game:GetService("GuiService")
@@ -794,6 +907,7 @@ local function loadCustomEmotes()
     ScreenGui.DisplayOrder = 2
     ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     ScreenGui.Enabled = true
+    actionPackGui = ScreenGui
     local BackFrame = Instance.new("Frame")
     BackFrame.Size = UDim2.new(0.9, 0, 0.5, 0)
     BackFrame.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -923,7 +1037,7 @@ local function loadCustomEmotes()
     CloseButton.Parent = BackFrame
     Corner:Clone().Parent = CloseButton
     CloseButton.MouseButton1Click:Connect(function()
-        ScreenGui:Destroy()
+        disconnectActionPack()
     end)
     local SearchBar = Instance.new("TextBox")
     SearchBar.BorderSizePixel = 0
@@ -970,36 +1084,40 @@ local function loadCustomEmotes()
         2001,
         Enum.KeyCode.Comma
     )
-    local inputConnect
-    ScreenGui:GetPropertyChangedSignal("Enabled"):Connect(function()
+    table.insert(actionPackConnections, ScreenGui:GetPropertyChangedSignal("Enabled"):Connect(function()
         if BackFrame.Visible == false then
             EmoteName.Text = "Select an Emote"
             SearchBar.Text = ""
             GuiService:SetEmotesMenuOpen(false)
-            inputConnect = UserInputService.InputBegan:Connect(function(input, processed)
+            actionPackInputConnection = UserInputService.InputBegan:Connect(function(input, processed)
                 if not processed and input.UserInputType == Enum.UserInputType.MouseButton1 then
                     BackFrame.Visible = false
                     Open.Text = "Open"
                 end
             end)
         else
-            if inputConnect then
-                inputConnect:Disconnect()
+            if actionPackInputConnection then
+                actionPackInputConnection:Disconnect()
+                actionPackInputConnection = nil
             end
         end
-    end)
-    GuiService.EmotesMenuOpenChanged:Connect(function(isOpen)
+    end))
+    table.insert(actionPackConnections, GuiService.EmotesMenuOpenChanged:Connect(function(isOpen)
         if isOpen then
             BackFrame.Visible = false
             Open.Text = "Open"
         end
-    end)
-    GuiService.MenuOpened:Connect(function()
+    end))
+    table.insert(actionPackConnections, GuiService.MenuOpened:Connect(function()
         BackFrame.Visible = false
         Open.Text = "Open"
-    end)
+    end))
     if not game:IsLoaded() then
         game.Loaded:Wait()
+    end
+    if not actionPackEnabled or thisGeneration ~= actionPackGeneration then
+        pcall(function() ScreenGui:Destroy() end)
+        return
     end
     local SynV3 = syn and DrawingImmediate
     if (not is_sirhurt_closure) and (not SynV3) and (syn and syn.protect_gui) then
@@ -1479,7 +1597,7 @@ addEmote("Sweet-Sit-Pose-Ledge-sitting", 103541659586127, 39, "Aug 08, 2025")
 addEmote("Headless", 118305672904748, 39, "Aug 08, 2025")
 addEmote("R6-Califorina-Girls-Forsaken", 84430246447182, 39, "Aug 08, 2025")
 addEmote("Slow-Run", 75638863960888, 39, "Aug 08, 2025")
-addEmote("Invisible", 101801833201272, 39, "Aug 08, 2025")
+addEmote("Invisibility", 101801833201272, 39, "Aug 08, 2025")
 addEmote("Low-Cortisol", 74477507917814, 39, "Aug 08, 2025")
 addEmote("Cute-kicking-Feet-Sit", 130253041293561, 39, "Aug 08, 2025")
 addEmote("Sleeping-Soundly", 104024961010344, 39, "Aug 08, 2025")
@@ -1696,7 +1814,7 @@ addEmote("i-dle-Good-Thing-Miyeon", 79310701050039, 39, "Aug 08, 2025")
 addEmote("OG-Military-Dance", 79318911527752, 39, "Aug 08, 2025")
 addEmote("Like-Jennie-Dance-from-JENNIE", 92224509275999, 39, "Aug 08, 2025")
 addEmote("Toot-it-up-big-boogie", 90195580843776, 39, "Aug 08, 2025")
-addEmote("Invisible", 128595337792281, 39, "Aug 08, 2025")
+addEmote("Invisibility", 128595337792281, 39, "Aug 08, 2025")
 addEmote("cute-bossy-girl-pose", 135078245258688, 39, "Aug 08, 2025")
 addEmote("Druski-Dance", 120990801438458, 39, "Aug 08, 2025")
 addEmote("Sponge-Dance", 127562928814775, 39, "Aug 08, 2025")
@@ -1939,6 +2057,7 @@ addEmote("Dab-Classic", 10293847566547, 39, "Aug 08, 2025")
         writefile("FavoritedEmotes.txt", HttpService:JSONEncode(FavoritedEmotes))
     end
     local function CharacterAdded(Character)
+        if not actionPackEnabled or thisGeneration ~= actionPackGeneration then return end
         for _, v in pairs(Frame:GetChildren()) do
             if not v:IsA("UIGridLayout") then
                 v:Destroy()
@@ -1946,6 +2065,7 @@ addEmote("Dab-Classic", 10293847566547, 39, "Aug 08, 2025")
         end
         local Humanoid = WaitForChildOfClass(Character, "Humanoid")
         local Description = Humanoid:WaitForChild("HumanoidDescription", 5) or Instance.new("HumanoidDescription", Humanoid)
+        if not actionPackEnabled or thisGeneration ~= actionPackGeneration then return end
         local randomButton = Instance.new("TextButton")
         local ratio = Instance.new("UIAspectRatioConstraint")
         ratio.AspectType = Enum.AspectType.ScaleWithParentSize
@@ -1970,6 +2090,7 @@ addEmote("Dab-Classic", 10293847566547, 39, "Aug 08, 2025")
         end)
         randomButton.Parent = Frame
         for i, Emote in pairs(Emotes) do
+            if not actionPackEnabled or thisGeneration ~= actionPackGeneration then return end
             pcall(function()
                 Description:AddEmote(Emote.name, Emote.id)
             end)
@@ -2052,10 +2173,18 @@ addEmote("Dab-Classic", 10293847566547, 39, "Aug 08, 2025")
     if LocalPlayer.Character then
         CharacterAdded(LocalPlayer.Character)
     end
-    LocalPlayer.CharacterAdded:Connect(CharacterAdded)
-    wait(1)
-    if game.CoreGui:FindFirstChild("Emotes") then
-        game.CoreGui.Emotes.Enabled = true
+    table.insert(actionPackConnections, LocalPlayer.CharacterAdded:Connect(function(newCharacter)
+        if actionPackEnabled and thisGeneration == actionPackGeneration then
+            CharacterAdded(newCharacter)
+        end
+    end))
+    task.wait(0.15)
+    if not actionPackEnabled or thisGeneration ~= actionPackGeneration then
+        pcall(function() ScreenGui:Destroy() end)
+        return
+    end
+    if actionPackGui and actionPackGui.Parent then
+        actionPackGui.Enabled = true
     end
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Done!",
@@ -2190,43 +2319,93 @@ local function loadAndRunPlayerDataScript()
         end)
     end
     showPlayerData()
-    Message("View Player Data", "Data loaded successfully", 2)
+    Message("Stats", "Stats loaded successfully", 2)
 end
--- No Slip
-local function toggleSlippageElimination(enabled)
-    if enabled then
-        if slippageConnection then
-            slippageConnection:Disconnect()
-            slippageConnection = nil
-        end
-        slippageEliminationEnabled = true
-        slippageConnection = game:GetService("RunService").RenderStepped:Connect(function()
-            if not slippageEliminationEnabled then return end
-            local character = LocalPlayer.Character
-            if not character then return end
-            local humanoid = character:FindFirstChildOfClass("Humanoid")
-            local rootPart = character:FindFirstChild("HumanoidRootPart")
-            if not humanoid or not rootPart then return end
-            local moveDirection = humanoid.MoveDirection
-            local maxSpeed = humanoid.WalkSpeed
-            local targetVelocity = moveDirection * maxSpeed
-            if moveDirection.Magnitude > 0 then
-                currentVelocity = currentVelocity:Lerp(targetVelocity, ACCELERATION)
-            else
-                currentVelocity = currentVelocity:Lerp(Vector3.new(0, 0, 0), DECELERATION)
+-- ESCAPE
+-- Replaces the retired movement feature in the same Character slot.
+local function chooseEscapePosition(origin)
+    local chosen = nil
+    for _ = 1, 16 do
+        local angle = math.random() * math.pi * 2
+        local radius = ESCAPE_MIN_RADIUS + math.random() * (ESCAPE_MAX_RADIUS - ESCAPE_MIN_RADIUS)
+        local candidate = origin + Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
+        local isRecent = false
+        for _, previous in ipairs(escapeRecentPositions) do
+            if (candidate - previous).Magnitude < 45 then
+                isRecent = true
+                break
             end
-            local rootVelocity = rootPart.Velocity
-            rootPart.Velocity = Vector3.new(currentVelocity.X, rootVelocity.Y, currentVelocity.Z)
-        end)
-        Message("No Slip", "No Slip enabled", 2)
-    else
-        -- CloseNo Slip
-        slippageEliminationEnabled = false
-        if slippageConnection then
-            slippageConnection:Disconnect()
-            slippageConnection = nil
         end
-        Message("No Slip", "No Slip disabled", 2)
+        if not isRecent then
+            chosen = candidate
+            break
+        end
+    end
+    chosen = chosen or (origin + Vector3.new(ESCAPE_MAX_RADIUS, 0, 0))
+    table.insert(escapeRecentPositions, chosen)
+    while #escapeRecentPositions > ESCAPE_RECENT_LIMIT do
+        table.remove(escapeRecentPositions, 1)
+    end
+    return chosen
+end
+
+local function escapeStep()
+    if not escapeEnabled or escapeBusy then return end
+    local now = os.clock()
+    if now - escapeLastAt < ESCAPE_COOLDOWN then return end
+
+    local character = LocalPlayer.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if not root or not humanoid or humanoid.Health <= 0 then return end
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local otherCharacter = player.Character
+            local otherRoot = otherCharacter and otherCharacter:FindFirstChild("HumanoidRootPart")
+            local otherHumanoid = otherCharacter and otherCharacter:FindFirstChildOfClass("Humanoid")
+            if otherRoot and otherHumanoid and otherHumanoid.Health > 0
+                and (otherRoot.Position - root.Position).Magnitude <= ESCAPE_TRIGGER_DISTANCE then
+                escapeBusy = true
+                escapeLastAt = now
+                local destination = chooseEscapePosition(root.Position)
+                local rotation = root.CFrame - root.Position
+                local ok, err = pcall(function()
+                    character:PivotTo(CFrame.new(destination) * rotation)
+                end)
+                if not ok then
+                    warn("[dEnzCreator ESCAPE] Teleport attempt failed: " .. tostring(err))
+                end
+                escapeBusy = false
+                return
+            end
+        end
+    end
+end
+
+local function setEscapeEnabled(enabled)
+    escapeEnabled = enabled == true
+    config.escapeEnabled = escapeEnabled
+    if escapeConnection then
+        escapeConnection:Disconnect()
+        escapeConnection = nil
+    end
+    escapeBusy = false
+    escapeLastAt = 0
+    table.clear(escapeRecentPositions)
+    autoSaveConfig()
+
+    if escapeEnabled then
+        escapeConnection = RunService.Heartbeat:Connect(function()
+            local ok, err = pcall(escapeStep)
+            if not ok then
+                escapeBusy = false
+                warn("[dEnzCreator ESCAPE] Worker error: " .. tostring(err))
+            end
+        end)
+        Message("AntiGrab", "AntiGrab enabled", 3)
+    else
+        Message("AntiGrab", "AntiGrab disabled", 3)
     end
 end
 -- Gravity Lock
@@ -2305,10 +2484,10 @@ local function CreateContinuousGrabUI()
     local mainFrame = Instance.new("Frame")
     mainFrame.Name = "mainFrame"
     mainFrame.Parent = gui
-    mainFrame.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+    mainFrame.BackgroundColor3 = UI.Theme.Row
     mainFrame.BorderSizePixel = 0
-    mainFrame.Position = UDim2.new(0.5, -80, 0.85, -60)
-    mainFrame.Size = UDim2.new(0, 160, 0, 50)
+    mainFrame.Position = UDim2.new(0.5, -25, 0.85, -60)
+    mainFrame.Size = UDim2.new(0, 50, 0, 50)
     mainFrame.Active = true
     mainFrame.Draggable = false
     mainFrame.ClipsDescendants = true
@@ -2316,21 +2495,21 @@ local function CreateContinuousGrabUI()
     corner.CornerRadius = UDim.new(0, 10)
     corner.Parent = mainFrame
     local shadow = Instance.new("UIStroke")
-    shadow.Color = Color3.fromRGB(0, 0, 0)
-    shadow.Transparency = 0.6
-    shadow.Thickness = 5
+    shadow.Color = UI.Theme.Border
+    shadow.Transparency = 0.25
+    shadow.Thickness = 2
     shadow.Parent = mainFrame
     local grabButton = Instance.new("TextButton")
     grabButton.Name = "grabButton"
     grabButton.Parent = mainFrame
-    grabButton.BackgroundColor3 = Color3.fromRGB(60, 180, 60)
+    grabButton.BackgroundColor3 = UI.Theme.Combat
     grabButton.BorderSizePixel = 0
     grabButton.Size = UDim2.new(1, 0, 1, 0)
     grabButton.Position = UDim2.new(0, 0, 0, 0)
-    grabButton.Font = Enum.Font.SourceSansBold
-    grabButton.Text = "Press F to Grab"
-    grabButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-    grabButton.TextSize = 18
+    grabButton.Font = Enum.Font.GothamBold
+    grabButton.Text = "F"
+    grabButton.TextColor3 = UI.Theme.Text
+    grabButton.TextSize = 22
     grabButton.ZIndex = 2
     local buttonCorner = Instance.new("UICorner")
     buttonCorner.CornerRadius = UDim.new(0, 10)
@@ -2376,16 +2555,12 @@ local function CreateContinuousGrabUI()
     end)
     grabButton.MouseEnter:Connect(function()
         TweenService:Create(grabButton, TweenInfo.new(0.15), {
-            BackgroundColor3 = Color3.fromRGB(70, 190, 70),
-            Size = UDim2.new(1.02, 0, 1.05, 0),
-            Position = UDim2.new(-0.01, 0, -0.025, 0)
+            BackgroundColor3 = UI.Theme.Character
         }):Play()
     end)
     grabButton.MouseLeave:Connect(function()
         TweenService:Create(grabButton, TweenInfo.new(0.15), {
-            BackgroundColor3 = Color3.fromRGB(60, 180, 60),
-            Size = UDim2.new(1, 0, 1, 0),
-            Position = UDim2.new(0, 0, 0, 0)
+            BackgroundColor3 = UI.Theme.Combat
         }):Play()
     end)
     continuousGrabUI = gui
@@ -2551,16 +2726,49 @@ local function CreateTeleportGrabUI()
     if not parented then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 
     local panel = Instance.new("Frame")
+    panel.Name = "BlinkGrabPanel"
     panel.Size = UDim2.fromOffset(150, 245)
     panel.Position = UDim2.new(0, 18, 0.3, 0)
     panel.BackgroundColor3 = UI.Theme.Background
     panel.BorderSizePixel = 0
+    panel.ClipsDescendants = true
     panel.Parent = gui
-    Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
+    Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 11)
     local stroke = Instance.new("UIStroke")
     stroke.Color = UI.Theme.Border
     stroke.Thickness = 2
+    stroke.Transparency = 0.12
     stroke.Parent = panel
+
+    -- Match PlayerGrab's 34px header, title treatment, and close control.
+    local header = Instance.new("Frame")
+    header.Name = "Header"
+    header.Size = UDim2.new(1, 0, 0, 34)
+    header.BackgroundColor3 = UI.Theme.Header
+    header.BorderSizePixel = 0
+    header.Active = true
+    header.Parent = panel
+    Instance.new("UICorner", header).CornerRadius = UDim.new(0, 10)
+    local headerFill = Instance.new("Frame")
+    headerFill.Position = UDim2.new(0, 0, 1, -9)
+    headerFill.Size = UDim2.new(1, 0, 0, 9)
+    headerFill.BackgroundColor3 = UI.Theme.Header
+    headerFill.BorderSizePixel = 0
+    headerFill.Parent = header
+
+    local reopen = Instance.new("TextButton")
+    reopen.Name = "ReopenBlinkGrab"
+    reopen.Position = UDim2.fromOffset(18, 70)
+    reopen.Size = UDim2.fromOffset(92, 28)
+    reopen.BackgroundColor3 = UI.Theme.Header
+    reopen.BorderSizePixel = 0
+    reopen.Text = "Blink Grab"
+    reopen.TextColor3 = UI.Theme.Text
+    reopen.Font = Enum.Font.GothamBold
+    reopen.TextSize = 10
+    reopen.Visible = false
+    reopen.Parent = gui
+    Instance.new("UICorner", reopen).CornerRadius = UDim.new(0, 8)
 
     local function makeLabel(text, y, height, size)
         local obj = Instance.new("TextLabel")
@@ -2577,8 +2785,30 @@ local function CreateTeleportGrabUI()
         return obj
     end
 
-    local title = makeLabel("dEnzCreator | JUMP FOLLOW V19", 8, 20, 9)
+    local title = Instance.new("TextLabel")
+    title.Name = "Title"
+    title.BackgroundTransparency = 1
+    title.Position = UDim2.fromOffset(10, 0)
+    title.Size = UDim2.new(1, -48, 1, 0)
+    title.Text = "Blink Grab"
+    title.TextColor3 = UI.Theme.Text
+    title.TextSize = 11
     title.Font = Enum.Font.GothamBold
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = header
+
+    local close = Instance.new("TextButton")
+    close.Name = "CloseButton"
+    close.Position = UDim2.new(1, -31, 0, 5)
+    close.Size = UDim2.fromOffset(25, 25)
+    close.BackgroundColor3 = UI.Theme.Row
+    close.BorderSizePixel = 0
+    close.Text = "×"
+    close.TextColor3 = UI.Theme.Text
+    close.Font = Enum.Font.GothamBold
+    close.TextSize = 16
+    close.Parent = header
+    Instance.new("UICorner", close).CornerRadius = UDim.new(0, 7)
 
     title.Active = true
     local dragging = false
@@ -2588,7 +2818,7 @@ local function CreateTeleportGrabUI()
     local inputChangedConnection = nil
     local inputEndedConnection = nil
 
-    title.InputBegan:Connect(function(input)
+    header.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
             or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true
@@ -2605,7 +2835,7 @@ local function CreateTeleportGrabUI()
         end
     end)
 
-    title.InputChanged:Connect(function(input)
+    header.InputChanged:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseMovement
             or input.UserInputType == Enum.UserInputType.Touch then
             dragInput = input
@@ -2709,6 +2939,18 @@ local function CreateTeleportGrabUI()
     end
 
     teleportGrabStop = stopRun
+
+    local closeConnection = close.Activated:Connect(function()
+        if running then
+            stopRun("OFF | Blink Grab panel closed")
+        end
+        panel.Visible = false
+        reopen.Visible = true
+    end)
+    local reopenConnection = reopen.Activated:Connect(function()
+        panel.Visible = true
+        reopen.Visible = false
+    end)
 
     local function sendGrabRequest()
         local replicatedStorage = game:GetService("ReplicatedStorage")
@@ -2938,6 +3180,14 @@ local function CreateTeleportGrabUI()
     teleportGrabCleanup = function()
         dragging = false
         UserInputService.MouseIconEnabled = true
+        if closeConnection then
+            closeConnection:Disconnect()
+            closeConnection = nil
+        end
+        if reopenConnection then
+            reopenConnection:Disconnect()
+            reopenConnection = nil
+        end
         if inputChangedConnection then
             inputChangedConnection:Disconnect()
             inputChangedConnection = nil
@@ -2973,25 +3223,27 @@ ToggleTeleportGrabUI = function()
         teleportGrabUI = nil
     end
 end
--- GrabPlayer | replaces the former TP Slam UI/process.
-local function CreateGrabPlayerUI()
+-- PlayerGrab | replaces the former TP Slam UI/process.
+local function CreatePlayerGrabUI()
     if grabPlayerUI then
         pcall(function() grabPlayerUI:Destroy() end)
         grabPlayerUI = nil
     end
 
-    local GUI_NAME = "dEnzCreator_GrabPlayer_MANUAL"
-    local FOLLOW_CLEARANCE = 1.0
+    local GUI_NAME = "dEnzCreator_PlayerGrab_MANUAL"
+    local GRAB_RADIUS_GAP = 1.0 -- clear space between the two character body bounds
     local C = {
-        bg = Color3.fromRGB(23, 26, 31),
-        panel = Color3.fromRGB(30, 34, 41),
-        row = Color3.fromRGB(42, 47, 56),
-        on = Color3.fromRGB(35, 139, 82),
-        off = Color3.fromRGB(65, 72, 83),
-        text = Color3.fromRGB(242, 244, 247),
-        muted = Color3.fromRGB(160, 169, 181),
-        stroke = Color3.fromRGB(69, 78, 91),
+        bg = UI.Theme.Background,
+        panel = UI.Theme.Background,
+        header = UI.Theme.Header,
+        row = UI.Theme.Row,
+        on = UI.Theme.Auto,
+        off = UI.Theme.Off,
+        text = UI.Theme.Text,
+        muted = UI.Theme.Muted,
+        stroke = UI.Theme.Border,
         warn = Color3.fromRGB(255, 180, 90),
+        execute = Color3.fromRGB(30, 145, 88),
     }
 
     local function make(className, props, parentObject)
@@ -3004,10 +3256,8 @@ local function CreateGrabPlayerUI()
         make("UICorner", {CornerRadius = UDim.new(0, radius)}, obj)
     end
 
-    -- Remove only a stale copy of this GrabPlayer UI.
     pcall(function()
-        local old = CoreGui:FindFirstChild(GUI_NAME)
-            or PlayerGui:FindFirstChild(GUI_NAME)
+        local old = CoreGui:FindFirstChild(GUI_NAME) or PlayerGui:FindFirstChild(GUI_NAME)
         if old then old:Destroy() end
     end)
 
@@ -3019,81 +3269,109 @@ local function CreateGrabPlayerUI()
     local parentOK = pcall(function() gui.Parent = CoreGui end)
     if not parentOK or not gui.Parent then gui.Parent = PlayerGui end
 
+    -- Match the TP Grab panel dimensions exactly: 150 x 245 px.
     local panel = make("Frame", {
-        Name = "GrabPlayerPanel",
-        Size = UDim2.fromOffset(130, 315),
+        Name = "PlayerGrabPanel",
+        Size = UDim2.fromOffset(150, 245),
         Position = UDim2.new(0, 18, 0.27, 0),
         BackgroundColor3 = C.panel,
         BorderSizePixel = 0,
+        ClipsDescendants = true,
     }, gui)
     round(panel, 11)
-    make("UIStroke", {Color = C.stroke, Transparency = 0.35}, panel)
+    make("UIStroke", {Color = C.stroke, Thickness = 2, Transparency = 0.12}, panel)
 
     local header = make("Frame", {
-        Name = "Header", Size = UDim2.new(1, 0, 0, 43),
-        BackgroundColor3 = C.bg, BorderSizePixel = 0,
+        Name = "Header", Size = UDim2.new(1, 0, 0, 34),
+        BackgroundColor3 = C.header, BorderSizePixel = 0, Active = true,
     }, panel)
-    round(header, 11)
+    round(header, 10)
     make("Frame", {
-        Position = UDim2.new(0, 0, 1, -12), Size = UDim2.new(1, 0, 0, 12),
-        BackgroundColor3 = C.bg, BorderSizePixel = 0,
+        Position = UDim2.new(0, 0, 1, -9), Size = UDim2.new(1, 0, 0, 9),
+        BackgroundColor3 = C.header, BorderSizePixel = 0,
     }, header)
     make("TextLabel", {
-        BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 0),
-        Size = UDim2.new(1, -52, 1, 0), Font = Enum.Font.GothamBold,
-        Text = "GrabPlayer", TextColor3 = C.text, TextSize = 11,
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 0),
+        Size = UDim2.new(1, -48, 1, 0), Font = Enum.Font.GothamBold,
+        Text = "PlayerGrab", TextColor3 = C.text, TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Left,
     }, header)
     local close = make("TextButton", {
-        Position = UDim2.new(1, -35, 0, 7), Size = UDim2.fromOffset(28, 28),
+        Position = UDim2.new(1, -31, 0, 5), Size = UDim2.fromOffset(25, 25),
         BackgroundColor3 = C.row, BorderSizePixel = 0, Text = "×",
-        TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 18,
+        TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 16,
     }, header)
-    round(close, 8)
+    round(close, 7)
 
     local status = make("TextLabel", {
-        BackgroundTransparency = 1, Position = UDim2.fromOffset(7, 47),
-        Size = UDim2.new(1, -14, 0, 22), Font = Enum.Font.Gotham,
-        Text = "OFF | Choose a player", TextColor3 = C.muted, TextSize = 10,
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(7, 36),
+        Size = UDim2.new(1, -14, 0, 17), Font = Enum.Font.Gotham,
+        Text = "OFF | Choose a player", TextColor3 = C.muted, TextSize = 9,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
     }, panel)
     local refresh = make("TextButton", {
-        Position = UDim2.new(1, -60, 0, 72), Size = UDim2.fromOffset(53, 24),
+        Position = UDim2.new(1, -53, 0, 54), Size = UDim2.fromOffset(46, 20),
         BackgroundColor3 = C.row, BorderSizePixel = 0, Text = "Refresh",
-        TextColor3 = C.text, Font = Enum.Font.GothamMedium, TextSize = 10,
+        TextColor3 = C.text, Font = Enum.Font.GothamMedium, TextSize = 9,
     }, panel)
     round(refresh, 6)
     local list = make("ScrollingFrame", {
-        Name = "PlayerList", Position = UDim2.fromOffset(6, 102),
-        Size = UDim2.new(1, -12, 1, -112), BackgroundTransparency = 1,
-        BorderSizePixel = 0, ScrollBarThickness = 3,
-        ScrollBarImageColor3 = C.muted, CanvasSize = UDim2.new(),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        Name = "PlayerList", Position = UDim2.fromOffset(8, 78),
+        Size = UDim2.new(1, -16, 0, 157), BackgroundColor3 = C.row,
+        BackgroundTransparency = 0, BorderSizePixel = 0,
+        ScrollBarThickness = 2, ScrollBarImageColor3 = C.muted,
+        CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
     }, panel)
+    round(list, 6)
     local listLayout = make("UIListLayout", {
-        Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder,
+    }, list)
+    make("UIPadding", {
+        PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3),
+        PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
     }, list)
 
-    local floating = make("TextButton", {
-        Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(1, 1),
-        Position = UDim2.new(1, -24, 1, -105), Size = UDim2.fromOffset(60, 60),
-        BackgroundColor3 = C.on, BorderSizePixel = 0, Text = "EXEC",
-        TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold,
-        TextSize = 11, AutoButtonColor = true,
+    -- Fixed floating Grab control: black translucent circle, oversized silver gesture icon,
+    -- and dEnzCreator-purple double ring. Position is intentionally locked.
+    local grabPurple = Color3.fromRGB(157, 105, 255)
+    local floatingOuterRing = make("Frame", {
+        Name = "FloatingGrabOuterPurpleRing", AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -8, 0.24, 0), Size = UDim2.fromOffset(56, 56),
+        BackgroundTransparency = 1, BorderSizePixel = 0,
+        ZIndex = 19, Active = false, Selectable = false,
     }, gui)
-    make("UICorner", {CornerRadius = UDim.new(1, 0)}, floating)
-    make("UIStroke", {Color = Color3.fromRGB(190, 255, 215), Transparency = 0.5}, floating)
+    round(floatingOuterRing, 28)
+    make("UIStroke", {
+        Color = grabPurple, Thickness = 2, Transparency = 0.08,
+    }, floatingOuterRing)
+
+    local floating = make("TextButton", {
+        Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
+        BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.30,
+        BorderSizePixel = 0, Text = "🖕",
+        TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.GothamBlack,
+        TextSize = 43, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
+    }, floatingOuterRing)
+    round(floating, 25)
+    make("UIStroke", {
+        Color = grabPurple, Thickness = 2, Transparency = 0,
+    }, floating)
+
     local reopen = make("TextButton", {
-        Name = "ReopenGrabPlayer", Position = UDim2.fromOffset(18, 70),
-        Size = UDim2.fromOffset(92, 30), BackgroundColor3 = C.bg,
-        BorderSizePixel = 0, Text = "GrabPlayer", TextColor3 = C.text,
+        Name = "ReopenPlayerGrab", Position = UDim2.fromOffset(18, 70),
+        Size = UDim2.fromOffset(92, 28), BackgroundColor3 = C.header,
+        BorderSizePixel = 0, Text = "PlayerGrab", TextColor3 = C.text,
         Font = Enum.Font.GothamBold, TextSize = 10, Visible = false,
     }, gui)
     round(reopen, 8)
 
     local selectedTarget, rowButtons = nil, {}
-    local busy, dragMoved = false, false
+    local busy = false
+    local runGeneration = 0
+    local lastGrabAt = 0
+    local GRAB_DEBOUNCE = 0.25
     local connections = {}
     local function track(connection)
         table.insert(connections, connection)
@@ -3127,7 +3405,11 @@ local function CreateGrabPlayerUI()
     end
 
     local function executeOnce()
-        if busy then setStatus("Please wait | action in progress", C.warn); return end
+        if busy then setStatus("Grab request is processing", C.warn); return end
+        if os.clock() - lastGrabAt < GRAB_DEBOUNCE then
+            setStatus("Short cooldown | select target again", C.warn)
+            return
+        end
         local target = selectedTarget
         if not target or target.Parent ~= Players then
             setStatus("Turn ON one player first", C.warn); return
@@ -3148,17 +3430,29 @@ local function CreateGrabPlayerUI()
             setStatus("Grab event not found", C.warn); return
         end
 
-        local distance = (myRoot.Size.Z * 0.5) + (targetRoot.Size.Z * 0.5) + FOLLOW_CLEARANCE
-        local destination = targetRoot.Position - targetRoot.CFrame.LookVector * distance
+        -- 360-degree placement: choose a fresh horizontal angle on every press.
+        -- Keep a 1-stud clear gap between the projected body bounds, regardless of direction.
+        local angle = math.random() * (math.pi * 2)
+        local radial = Vector3.new(math.cos(angle), 0, math.sin(angle))
+        local function projectedHalfExtent(size, direction)
+            return (math.abs(direction.X) * size.X + math.abs(direction.Z) * size.Z) * 0.5
+        end
+        local bodyDistance = projectedHalfExtent(targetRoot.Size, radial)
+            + projectedHalfExtent(myRoot.Size, radial)
+            + GRAB_RADIUS_GAP
+        local destination = targetRoot.Position + radial * bodyDistance
         local targetFootY = targetRoot.Position.Y - targetHum.HipHeight - (targetRoot.Size.Y * 0.5)
         local myStandingHeight = myHum.HipHeight + (myRoot.Size.Y * 0.5)
         local desiredPosition = Vector3.new(destination.X, targetFootY + myStandingHeight, destination.Z)
-        local desiredCFrame = CFrame.lookAt(desiredPosition, desiredPosition + targetRoot.CFrame.LookVector, Vector3.yAxis)
+        local desiredCFrame = CFrame.lookAt(desiredPosition, targetRoot.Position, Vector3.yAxis)
         local pivotRelativeToRoot = myRoot.CFrame:ToObjectSpace(myChar:GetPivot())
         local desiredPivot = desiredCFrame * pivotRelativeToRoot
 
+        runGeneration += 1
+        local thisRun = runGeneration
         busy = true
-        setStatus("Executing once on @" .. target.Name, C.on)
+        lastGrabAt = os.clock()
+        setStatus("360° positioning | @" .. target.Name, C.on)
         local moved, moveError = pcall(function() myChar:PivotTo(desiredPivot) end)
         if not moved then
             busy = false
@@ -3166,24 +3460,37 @@ local function CreateGrabPlayerUI()
             return
         end
 
-        -- One manual action: teleport, then immediately send Grab. No follow/retry.
+        -- One-shot action: random 360° placement at a 1-stud body gap, then Grab.
+        -- No origin save, return teleport, wait loop, follow loop, or automatic retry.
+        if thisRun ~= runGeneration or not gui.Parent then busy = false; return end
         local fired, fireError = pcall(function()
-            if useRemote then remoteGrab:FireServer(false, false, true)
-            else localGrab:Fire() end
+            if useRemote then
+                remoteGrab:FireServer(false, false, true)
+            else
+                localGrab:Fire()
+            end
         end)
         busy = false
         if fired then
             local path = useRemote and "Character.Events RemoteEvent" or "LocalEvents BindableEvent fallback"
-            setStatus("Grab called via " .. path .. " | @" .. target.Name, useRemote and C.on or C.warn)
+            setStatus("Grab sent | @" .. target.Name .. " (" .. path .. ")", useRemote and C.on or C.warn)
         else
             setStatus("Grab trigger failed: " .. tostring(fireError), C.warn)
         end
     end
 
+    local function updatePanelHeight()
+        -- Fixed outer dimensions match TP Grab; the player list scrolls when needed.
+        panel.Size = UDim2.fromOffset(150, 245)
+        list.Size = UDim2.new(1, -16, 0, 157)
+        list.CanvasPosition = Vector2.new(0, 0)
+    end
+
     local function refreshPlayers()
-        -- Remove generated rows only; preserve UIListLayout.
         for _, child in ipairs(list:GetChildren()) do
-            if child ~= listLayout and child:IsA("GuiObject") then child:Destroy() end
+            if child ~= listLayout and not child:IsA("UIPadding") and child:IsA("GuiObject") then
+                child:Destroy()
+            end
         end
         rowButtons = {}
         local roster, seenUserIds = {}, {}
@@ -3199,83 +3506,75 @@ local function CreateGrabPlayerUI()
             return an < bn
         end)
         if selectedTarget and selectedTarget.Parent ~= Players then selectedTarget = nil end
+        updatePanelHeight()
         if #roster == 0 then
             make("TextLabel", {
-                Name = "EmptyLabel", Size = UDim2.new(1, -4, 0, 32),
-                BackgroundTransparency = 1, Text = "No other players in this server",
-                TextColor3 = C.muted, Font = Enum.Font.Gotham, TextSize = 10,
+                Name = "EmptyLabel", Size = UDim2.new(1, -4, 0, 24),
+                BackgroundTransparency = 1, Text = "No other players",
+                TextColor3 = C.muted, Font = Enum.Font.Gotham, TextSize = 9,
             }, list)
             setTarget(nil)
             return
         end
         for index, player in ipairs(roster) do
             local row = make("Frame", {
-                Name = "Player_" .. player.UserId, Size = UDim2.new(1, -4, 0, 38),
+                Name = "Player_" .. player.UserId, Size = UDim2.new(1, -4, 0, 29),
                 BackgroundColor3 = C.row, BorderSizePixel = 0, LayoutOrder = index,
             }, list)
-            round(row, 7)
+            round(row, 6)
             make("TextLabel", {
-                BackgroundTransparency = 1, Position = UDim2.fromOffset(9, 0),
-                Size = UDim2.new(1, -55, 1, 0), Font = Enum.Font.GothamMedium,
+                BackgroundTransparency = 1, Position = UDim2.fromOffset(7, 0),
+                Size = UDim2.new(1, -49, 1, 0), Font = Enum.Font.GothamMedium,
                 Text = player.DisplayName .. "  (@" .. player.Name .. ")",
-                TextColor3 = C.text, TextSize = 10,
+                TextColor3 = C.text, TextSize = 9,
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 TextXAlignment = Enum.TextXAlignment.Left,
             }, row)
             local toggle = make("TextButton", {
-                Position = UDim2.new(1, -43, 0, 5), Size = UDim2.fromOffset(36, 28),
+                Position = UDim2.new(1, -40, 0, 3), Size = UDim2.fromOffset(34, 23),
                 BackgroundColor3 = selectedTarget == player and C.on or C.off,
                 BorderSizePixel = 0, Text = selectedTarget == player and "ON" or "OFF",
-                TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 10,
+                TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 9,
                 AutoButtonColor = true,
             }, row)
-            round(toggle, 14)
+            round(toggle, 12)
             rowButtons[player.UserId] = toggle
             track(toggle.Activated:Connect(function()
                 if selectedTarget == player then setTarget(nil) else setTarget(player) end
             end))
         end
         if selectedTarget then setStatus("Target: @" .. selectedTarget.Name, C.on)
-        else setStatus("OFF | Turn ON one player", C.muted) end
+        else setStatus("OFF | Choose a player", C.muted) end
     end
 
     track(refresh.Activated:Connect(refreshPlayers))
-    track(floating.Activated:Connect(function()
-        if dragMoved then dragMoved = false; return end
-        executeOnce()
-    end))
+    track(floating.Activated:Connect(executeOnce))
     track(close.Activated:Connect(function() panel.Visible = false; reopen.Visible = true end))
     track(reopen.Activated:Connect(function() panel.Visible = true; reopen.Visible = false end))
 
-    local dragging, dragInput, dragStart, startPosition = false, nil, nil, nil
-    track(floating.InputBegan:Connect(function(input)
+    -- The player panel header remains draggable; the floating EXEC button stays fixed.
+    local dragging, dragStart, startPosition = false, nil, nil
+    track(header.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true; dragMoved = false; dragStart = input.Position; startPosition = floating.Position
+            dragging = true
+            dragStart = input.Position
+            startPosition = panel.Position
             track(input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then dragging = false; dragInput = nil end
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
             end))
         end
     end))
-    track(floating.InputChanged:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            dragInput = input
-        end
-    end))
     track(UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
             local delta = input.Position - dragStart
-            if delta.Magnitude > 5 then dragMoved = true end
-            floating.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X,
+            panel.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X,
                 startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
         end
     end))
-    track(Players.PlayerAdded:Connect(refreshPlayers))
-    track(Players.PlayerRemoving:Connect(function(player)
-        if player == selectedTarget then selectedTarget = nil end
-        refreshPlayers()
-    end))
     track(gui.Destroying:Connect(function()
+        runGeneration += 1
         busy = false
+        selectedTarget = nil
         for _, connection in ipairs(connections) do
             if connection and connection.Connected then pcall(function() connection:Disconnect() end) end
         end
@@ -3287,12 +3586,13 @@ local function CreateGrabPlayerUI()
     return gui
 end
 
-local function ToggleGrabPlayerUI()
-    if not grabPlayerUI then
-        CreateGrabPlayerUI()
-    else
-        grabPlayerUI:Destroy()
+local function TogglePlayerGrabUI(enabled)
+    if enabled then
+        if not grabPlayerUI then CreatePlayerGrabUI() end
+    elseif grabPlayerUI then
+        local oldGui = grabPlayerUI
         grabPlayerUI = nil
+        pcall(function() oldGui:Destroy() end)
     end
 end
 local function ragdollCharacter()
@@ -3365,8 +3665,6 @@ local function ToggleRagdoll()
         Message("Ragdoll", "Ragdoll disabled", 2)
     end
 end
-local mainUI
-
 -- dEnzCreator PLAYER ESP | V2.2 card integrated into MountEiger Character section
 -- Card: 160x65 | Avatar 47x47 | Name 12 | Username 11 | Stats 9
 -- No standalone control panel; the existing MountEiger ESP toggle controls this module.
@@ -3619,7 +3917,7 @@ end
 
 
 mainUI = UI:NewWindow("dEnzCreator")
-local autoSection = mainUI:NewSection("Auto")
+local autoSection = mainUI:NewSection("AutoFarm")
 local candyEarnedTotal = 0
 
 -- Candy Loot tracker adapted from the working CANGCUD collector.
@@ -3676,6 +3974,7 @@ autoSection:CreateToggle("Auto Farm", function(enabled)
     autofarm = enabled
     config.autofarm = enabled
     autoSaveConfig()
+    Message("Auto Farm", enabled and "Auto Farm enabled" or "Auto Farm disabled", 2)
 
     if not enabled then
         -- The worker owns its cleanup; OFF is observed by the loop and all
@@ -3753,11 +4052,28 @@ autoSection:CreateToggle("Auto Farm", function(enabled)
             end
         end
 
+        -- AutoFarm can pause the server during sell/error recovery.
+        -- Always request unpause when this worker is shutting down.
+        local function resumeServer()
+            pcall(function()
+                local eventsFolder = ReplicatedStorage:FindFirstChild("Events")
+                local settingsEvent = eventsFolder and eventsFolder:FindFirstChild("SetServerSettings")
+                if settingsEvent then
+                    settingsEvent:FireServer({
+                        Paused = false
+                    })
+                end
+            end)
+        end
+
         local function cleanup()
             if cleaned then return end
             cleaned = true
             autofarm = false
             autoCharGeneration += 1
+
+            -- Restore server state before returning control to manual play.
+            resumeServer()
 
             safeDisconnect(charAddConn)
             safeDisconnect(charRemovingConn)
@@ -4165,6 +4481,7 @@ autoSection:CreateToggle("Auto Collect", function(enabled)
     cubeLootCollectingEnabled = enabled
     config.autoCollectingCubes = enabled
     autoSaveConfig()
+    Message("Auto Collect", enabled and "Auto Collect enabled" or "Auto Collect disabled", 2)
 
     local playerScripts = LocalPlayer:FindFirstChild("PlayerScripts")
     local cubeVis = playerScripts and playerScripts:FindFirstChild("CubeVis")
@@ -4224,6 +4541,7 @@ autoSection:CreateToggle("Auto Claim", function(enabled)
     autoClaimRewards = enabled
     config.autoClaimRewards = enabled
     autoSaveConfig()
+    Message("Auto Claim", enabled and "Auto Claim enabled" or "Auto Claim disabled", 2)
 
     if enabled then
         -- Prevent duplicate Auto Claim workers.
@@ -4267,36 +4585,58 @@ autoSection:CreateToggle("Auto Claim", function(enabled)
         end
     end
 end)
-autoSection:CreateToggle("Move Mode", function(enabled)
+autoSection:CreateToggle("Move Assist", function(enabled)
     farmMoving = enabled
     config.farmMoving = enabled
     autoSaveConfig()
+    Message("Move Assist", enabled and "Move Assist enabled" or "Move Assist disabled", 2)
 end)
-autoSection:CreateToggle("Show Map", function(enabled)
+autoSection:CreateToggle("Map Reveal", function(enabled)
     showMap = enabled
     config.showMap = enabled
     autoSaveConfig()
+    Message("Map Reveal", enabled and "Map Reveal enabled" or "Map Reveal disabled", 2)
 end)
+-- Auto Eat worker uses a generation token so OFF invalidates any older loop
+-- immediately after its current scheduler yield. It does not bind or sink manual input.
+local autoEatGeneration = 0
 autoSection:CreateToggle("Auto Eat", function(enabled)
     autoeat = enabled
     config.autoeat = enabled
+    autoEatGeneration += 1
+    local thisGeneration = autoEatGeneration
     autoSaveConfig()
-    coroutine.wrap(function()
-        while autoeat do
+    Message("Auto Eat", enabled and "Auto Eat enabled" or "Auto Eat disabled", 2)
+
+    if not enabled then
+        return
+    end
+
+    task.spawn(function()
+        while autoeat and thisGeneration == autoEatGeneration do
             task.wait()
-            if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") and LocalPlayer.Character:FindFirstChild("Size") and LocalPlayer.Character:FindFirstChild("Events") and LocalPlayer.Character.Events:FindFirstChild("Grab") and LocalPlayer.Character.Events:FindFirstChild("Eat") and LocalPlayer.Character:FindFirstChild("CurrentChunk") then
-                LocalPlayer.Character.HumanoidRootPart.Anchored = false
-                LocalPlayer.Character.Events.Grab:FireServer()
-                LocalPlayer.Character.Events.Eat:FireServer()
+            if not autoeat or thisGeneration ~= autoEatGeneration then break end
+
+            local character = LocalPlayer.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            local events = character and character:FindFirstChild("Events")
+            local grabEvent = events and events:FindFirstChild("Grab")
+            local eatEvent = events and events:FindFirstChild("Eat")
+            if humanoid and humanoid.Health > 0 and root and character:FindFirstChild("Size")
+                and grabEvent and eatEvent and character:FindFirstChild("CurrentChunk") then
+                root.Anchored = false
+                grabEvent:FireServer()
+                eatEvent:FireServer()
             end
         end
-    end)()
+    end)
 end)
 local figureSection = mainUI:NewSection("Character")
-figureSection:CreateToggle("No Slip", function(enabled)
-    toggleSlippageElimination(enabled)
-    config.slippageEliminationEnabled = enabled
-    autoSaveConfig()
+local combatSection = mainUI:NewSection("Combat")
+local defenseSection = mainUI:NewSection("Defense")
+defenseSection:CreateToggle("AntiGrab", function(enabled)
+    setEscapeEnabled(enabled)
 end)
 -- ANTI ANCHOR (GELUT): unanchor every BasePart inside the local character.
 -- The RenderStepped connection is explicitly disconnected when switched OFF.
@@ -4329,10 +4669,11 @@ local function setAntiAnchorEnabled(enabled)
     end
 end
 
-figureSection:CreateToggle("Anti Anchor", function(enabled)
+defenseSection:CreateToggle("Anti Anchor", function(enabled)
     setAntiAnchorEnabled(enabled)
+    Message("Anti Anchor", enabled and "Anti Anchor enabled" or "Anti Anchor disabled", 2)
 end)
-figureSection:CreateToggle("Anti Fall", function(enabled)
+defenseSection:CreateToggle("Anti Fall", function(enabled)
     antiFallEnabled = enabled
     config.antiFallEnabled = enabled
     autoSaveConfig()
@@ -4344,6 +4685,7 @@ figureSection:CreateToggle("Anti Fall", function(enabled)
     else
         stopAntiFall()
     end
+    Message("Anti Fall", enabled and "Anti Fall enabled" or "Anti Fall disabled", 2)
 end)
 
 -- GELUT FLIGHT MODE: original movement/force behavior, adapted to MountEiger.
@@ -4376,34 +4718,56 @@ local function setFlightEnabled(enabled)
     end
 end
 
--- Place Wall Clip beside Anti Fall, then Flight Mode with its speed field.
+-- Keep Wall Clip in Character. Flight controls are grouped under Combat.
+local setWallClipEnabled -- implemented in the GELUT core below
 figureSection:CreateToggle("Wall Clip", function(enabled)
     setWallClipEnabled(enabled)
+    Message("Wall Clip", enabled and "Wall Clip enabled" or "Wall Clip disabled", 2)
 end)
 
-local flightRowY = figureSection.ContentY
-figureSection:CreateToggle("Flight Mode", function(enabled)
+local flightToggle = combatSection:CreateToggle("Flight", function(enabled)
     setFlightEnabled(enabled)
+    Message("Flight", enabled and "Flight enabled" or "Flight disabled", 2)
 end)
 
+-- Compact numeric field embedded in the Flight toggle, matching Speed.
 local flightSpeedBox = Instance.new("TextBox")
 flightSpeedBox.Name = "FlightSpeedValue"
-flightSpeedBox.Size = UDim2.new(0.50, -4, 0, 25)
-flightSpeedBox.Position = UDim2.new(0, 2, 0, flightRowY + 3)
+flightSpeedBox.Size = UDim2.new(0, 29, 0, 23)
+flightSpeedBox.Position = UDim2.new(1, -32, 0.5, -11)
 flightSpeedBox.BackgroundColor3 = UI.Theme.Row
 flightSpeedBox.BorderSizePixel = 0
 flightSpeedBox.Text = tostring(flightSpeed)
-flightSpeedBox.PlaceholderText = "Flight Speed"
-flightSpeedBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-flightSpeedBox.PlaceholderColor3 = Color3.fromRGB(170, 170, 170)
-flightSpeedBox.TextSize = 12
-flightSpeedBox.Font = Enum.Font.GothamMedium
+flightSpeedBox.PlaceholderText = "100"
+flightSpeedBox.TextColor3 = UI.Theme.Text
+flightSpeedBox.PlaceholderColor3 = UI.Theme.Muted or UI.Theme.Text
+flightSpeedBox.TextSize = 10
+flightSpeedBox.Font = Enum.Font.GothamBold
 flightSpeedBox.ClearTextOnFocus = false
+flightSpeedBox.MultiLine = false
 flightSpeedBox.TextXAlignment = Enum.TextXAlignment.Center
-flightSpeedBox.Parent = figureSection.Content
+flightSpeedBox.ZIndex = flightToggle.ZIndex + 1
+flightSpeedBox.Parent = flightToggle
+
 local flightSpeedCorner = Instance.new("UICorner")
-flightSpeedCorner.CornerRadius = UDim.new(0, 7)
+flightSpeedCorner.CornerRadius = UDim.new(0, 5)
 flightSpeedCorner.Parent = flightSpeedBox
+
+local flightSpeedStroke = Instance.new("UIStroke")
+flightSpeedStroke.Color = UI.Theme.Border
+flightSpeedStroke.Thickness = 1
+flightSpeedStroke.Transparency = 0.25
+flightSpeedStroke.Parent = flightSpeedBox
+
+local flightToggleLabel = flightToggle:FindFirstChildOfClass("TextLabel")
+if flightToggleLabel then
+    flightToggleLabel.Size = UDim2.new(1, -36, 1, 0)
+    flightToggleLabel.Position = UDim2.new(0, 5, 0, 0)
+    flightToggleLabel.Text = "Flight"
+    flightToggleLabel.TextSize = 11
+    flightToggleLabel.TextXAlignment = Enum.TextXAlignment.Left
+end
+
 flightSpeedBox.FocusLost:Connect(function()
     local entered = tonumber(flightSpeedBox.Text)
     if entered then
@@ -4478,8 +4842,8 @@ task.spawn(function()
     if humanoid then humanoid.PlatformStand = false end
 end)
 
--- GELUT WALL NOCLIP CORE integrated into MountEiger toggle.
--- Original CanCollide values are restored when switched OFF and on respawn.
+-- GELUT WALL CLIP CORE: preserve original CanCollide values and restore on OFF.
+-- Adapted to the dEnzCreator REV5 lifecycle and existing Character toggle.
 local wallClipEnabled = false
 local wallClipConnection = nil
 local wallClipOriginal = setmetatable({}, {__mode = "k"})
@@ -4495,7 +4859,8 @@ local function restoreWallClipParts()
     end
 end
 
-local function setWallClipEnabled(enabled)
+-- Character-folder toggle calls this GELUT implementation.
+setWallClipEnabled = function(enabled)
     wallClipEnabled = enabled
 
     if wallClipConnection then
@@ -4509,11 +4874,15 @@ local function setWallClipEnabled(enabled)
     end
 
     wallClipConnection = RunService.Stepped:Connect(function()
-        if not wallClipEnabled then return end
-        local character = LocalPlayer.Character
-        if not character then return end
+        if not mainUI or not mainUI.MainGui or not mainUI.MainGui.Parent
+            or not wallClipEnabled then
+            return
+        end
 
-        for _, part in ipairs(character:GetDescendants()) do
+        local currentCharacter = LocalPlayer.Character
+        if not currentCharacter then return end
+
+        for _, part in ipairs(currentCharacter:GetDescendants()) do
             if part:IsA("BasePart") then
                 if wallClipOriginal[part] == nil then
                     wallClipOriginal[part] = part.CanCollide
@@ -4526,18 +4895,14 @@ local function setWallClipEnabled(enabled)
     end)
 end
 
--- Respawn always returns collision to normal and leaves Wall Clip OFF.
+-- Keep the feature state consistent through respawn: restore old character
+-- parts; if Wall Clip remains ON, the Stepped worker applies to the new one.
 LocalPlayer.CharacterAdded:Connect(function()
-    wallClipEnabled = false
-    if wallClipConnection then
-        wallClipConnection:Disconnect()
-        wallClipConnection = nil
-    end
     restoreWallClipParts()
 end)
 local invisibilityGui = nil
 local invisibilityConnections = {}
-figureSection:CreateToggle("Invisible", function(enabled)
+figureSection:CreateToggle("Invisibility", function(enabled)
     if enabled then
         local player = game.Players.LocalPlayer
         local character = player.Character or player.CharacterAdded:Wait()
@@ -4636,7 +5001,7 @@ figureSection:CreateToggle("Invisible", function(enabled)
         end)
         invisibilityGui = gui
         invisibilityConnections = connections
-        Message("Invisible", "Feature activated", 2)
+        Message("Invisibility", "Feature activated", 2)
     else
         if invisibilityGui then
             invisibilityGui:Destroy()
@@ -4657,30 +5022,30 @@ figureSection:CreateToggle("Invisible", function(enabled)
                 end
             end
         end
-        Message("Invisible", "Feature disabled", 2)
+        Message("Invisibility", "Feature disabled", 2)
     end
     for _, btn in ipairs(figureSection.Buttons) do
         if btn.Name == "ToggleBtn_Invisible" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
             if stateLabel then
-                stateLabel.Text = "Invisible"
+                stateLabel.Text = "Invisibility"
                 stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
             end
             break
         end
     end
 end)
-figureSection:CreateToggle("Gravity Lock", function(enabled)
+defenseSection:CreateToggle("Gravity Lock", function(enabled)
     toggleGravityLock(enabled)
     config.gravityLockEnabled = enabled
     autoSaveConfig()
 end)
-figureSection:CreateToggle("CS Grab", function(enabled)
+combatSection:CreateToggle("CS Grab", function(enabled)
     toggleContinuousGrab(enabled)
 end)
-figureSection:CreateToggle("Ragdoll", function(enabled)
+combatSection:CreateToggle("Ragdoll", function(enabled)
     ToggleRagdoll()
-    for _, btn in ipairs(figureSection.Buttons) do
+    for _, btn in ipairs(combatSection.Buttons) do
         if btn.Name == "ToggleBtn_Ragdoll" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
             if stateLabel then
@@ -4693,14 +5058,20 @@ figureSection:CreateToggle("Ragdoll", function(enabled)
 end)
 figureSection:CreateToggle("ESP", function(enabled)
     setPlayerESPEnabled(enabled)
+    Message("ESP", enabled and "ESP enabled" or "ESP disabled", 2)
 end)
-figureSection:CreateToggle("Action Pack", function(enabled)
-    loadCustomEmotes()
+figureSection:CreateToggle("Emotes", function(enabled)
+    if enabled then
+        loadCustomEmotes()
+    else
+        disconnectActionPack()
+    end
+    Message("Emotes", enabled and "Emotes enabled" or "Emotes disabled", 2)
     for _, btn in ipairs(figureSection.Buttons) do
-        if btn.Name == "ToggleBtn_Action Pack" then
+        if btn.Name == "ToggleBtn_Emotes" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
             if stateLabel then
-                stateLabel.Text = "Action Pack"
+                stateLabel.Text = "Emotes"
                 stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
             end
             break
@@ -4723,7 +5094,7 @@ local function toggleMap()
             bedrock:Destroy()
             bedrock = nil
         end
-        Message("Notice", "Environment restored; platform removed", 2)
+        Message("Hide Map", "Environment restored", 2)
         mapHidden = false
     else
         if map then
@@ -4739,7 +5110,7 @@ local function toggleMap()
         bedrock.Position = Vector3.new(0, 0, 0)
         bedrock.BrickColor = BrickColor.new("grey")
         bedrock.Parent = workspace
-        Message("Notice", "Environment hidden; platform created", 2)
+        Message("Hide Map", "Environment hidden", 2)
         mapHidden = true
     end
 end
@@ -4802,6 +5173,141 @@ LocalPlayer.CharacterAdded:Connect(function()
         task.defer(createBigPlatform)
     end
 end)
+-- dEnzCreator PlatGuard | ADD-ON (does not replace the original Platform)
+-- Independent state, object names, toggle, and cleanup from the original Platform.
+local platformSafetyPart = nil
+local platformSafetyHighlight = nil
+local platformSafetyFollowConnection = nil
+local platformSafetyEnabled = config.platformSafetyEnabled == true
+
+local PLATFORM_SAFETY_Y = -500
+local PLATFORM_SAFETY_SIZE = 2500000
+local PLATFORM_SAFETY_THICKNESS = 10
+local PLATFORM_SAFETY_COLOR = Color3.fromRGB(38, 59, 145) -- Royal Blue
+local PLATFORM_SAFETY_TRANSPARENCY = 0.75
+local PLATFORM_SAFETY_AURA = Color3.fromRGB(105, 145, 255)
+
+local function removePlatformSafety()
+    if platformSafetyFollowConnection then
+        pcall(function()
+            platformSafetyFollowConnection:Disconnect()
+        end)
+        platformSafetyFollowConnection = nil
+    end
+
+    if platformSafetyPart then
+        pcall(function()
+            platformSafetyPart:Destroy()
+        end)
+        platformSafetyPart = nil
+    end
+    platformSafetyHighlight = nil
+end
+
+local function createPlatformSafety()
+    local character = LocalPlayer.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if not root then
+        return false
+    end
+
+    -- Idempotent creation: remove only this add-on's previous instance.
+    removePlatformSafety()
+
+    local part = Instance.new("Part")
+    part.Name = "dEnzCreator_PlatformSafety_AddOn"
+    part.Size = Vector3.new(
+        PLATFORM_SAFETY_SIZE,
+        PLATFORM_SAFETY_THICKNESS,
+        PLATFORM_SAFETY_SIZE
+    )
+    part.Position = Vector3.new(root.Position.X, PLATFORM_SAFETY_Y, root.Position.Z)
+    part.Anchored = true
+    part.CanCollide = true
+    part.CanTouch = false
+    part.CanQuery = false
+    part.CastShadow = false
+    part.Color = PLATFORM_SAFETY_COLOR
+    part.Material = Enum.Material.Neon
+    part.Transparency = PLATFORM_SAFETY_TRANSPARENCY
+    part.Parent = workspace
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "dEnzCreator_PlatformSafetyAura_AddOn"
+    highlight.Adornee = part
+    highlight.FillColor = PLATFORM_SAFETY_AURA
+    highlight.FillTransparency = 0.82
+    highlight.OutlineColor = PLATFORM_SAFETY_AURA
+    highlight.OutlineTransparency = 0.12
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = part
+
+    platformSafetyPart = part
+    platformSafetyHighlight = highlight
+
+    platformSafetyFollowConnection = RunService.Heartbeat:Connect(function()
+        if not platformSafetyEnabled then return end
+
+        local currentCharacter = LocalPlayer.Character
+        local currentRoot = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+        if not currentRoot or not platformSafetyPart or not platformSafetyPart.Parent then
+            return
+        end
+
+        platformSafetyPart.Position = Vector3.new(
+            currentRoot.Position.X,
+            PLATFORM_SAFETY_Y,
+            currentRoot.Position.Z
+        )
+    end)
+
+    return true
+end
+
+local function setPlatformSafetyEnabled(enabled, saveState)
+    platformSafetyEnabled = enabled == true
+
+    if platformSafetyEnabled then
+        if createPlatformSafety() then
+            Message("PlatGuard", "PlatGuard enabled", 2)
+        else
+            platformSafetyEnabled = false
+            Message("PlatGuard", "Character is not ready; PlatGuard remains OFF", 3)
+        end
+    else
+        removePlatformSafety()
+        Message("PlatGuard", "PlatGuard disabled", 2)
+    end
+
+    config.platformSafetyEnabled = platformSafetyEnabled
+    if saveState ~= false then
+        autoSaveConfig()
+    end
+end
+
+-- Restore this add-on independently after startup and character respawn.
+if platformSafetyEnabled then
+    task.defer(function()
+        local character = LocalPlayer.Character
+        local root = character and character:WaitForChild("HumanoidRootPart", 8)
+        if platformSafetyEnabled and root then
+            createPlatformSafety()
+        end
+    end)
+end
+
+LocalPlayer.CharacterAdded:Connect(function(newCharacter)
+    removePlatformSafety()
+    if platformSafetyEnabled then
+        task.spawn(function()
+            local root = newCharacter:WaitForChild("HumanoidRootPart", 8)
+            if platformSafetyEnabled and root and LocalPlayer.Character == newCharacter then
+                createPlatformSafety()
+            end
+        end)
+    end
+end)
+
 -- RUN SPEED (GELUT): original movement logic, integrated into MountEiger Character panel.
 -- Default 100; accepts any finite non-negative number; no fixed upper cap.
 local runSpeedEnabled = false
@@ -4838,8 +5344,9 @@ local function setRunSpeedEnabled(enabled)
     end
 end
 
-local runSpeedToggle = figureSection:CreateToggle("RUN SPEED", function(enabled)
+local runSpeedToggle = combatSection:CreateToggle("Speed", function(enabled)
     setRunSpeedEnabled(enabled)
+    Message("Speed", enabled and "Speed enabled" or "Speed disabled", 2)
 end)
 
 -- Compact numeric field embedded in the MountEiger toggle, styled from UI.Theme.
@@ -4875,7 +5382,7 @@ local runSpeedToggleLabel = runSpeedToggle:FindFirstChildOfClass("TextLabel")
 if runSpeedToggleLabel then
     runSpeedToggleLabel.Size = UDim2.new(1, -36, 1, 0)
     runSpeedToggleLabel.Position = UDim2.new(0, 5, 0, 0)
-    runSpeedToggleLabel.Text = "RUN SPEED"
+    runSpeedToggleLabel.Text = "Speed"
     runSpeedToggleLabel.TextSize = 11
     runSpeedToggleLabel.TextXAlignment = Enum.TextXAlignment.Left
 end
@@ -4904,9 +5411,9 @@ end)
 
 
 -- SKYWALK (GELUT V13): integrated into MountEiger's existing Other section.
--- Keeps the tested GELUT behavior: save origin, teleport +4000 studs,
--- create a transparent 250000 x 10 x 250000 local platform, normal Humanoid movement,
--- and restore the saved pivot when switched OFF.
+-- GroundWalk lock mode: save origin, teleport 4000 studs downward, freeze in place,
+-- create a transparent 250000 x 10 x 250000 local platform, and restore the saved pivot
+-- (unlocking the character) when switched OFF.
 local SKY_TELEPORT_HEIGHT = 4000
 local skyWalkEnabled = false
 local skyWalkSavedPivot = nil
@@ -5053,16 +5560,184 @@ LocalPlayer.CharacterAdded:Connect(function()
     end
 end)
 
-local otherSection = mainUI:NewSection("Other")
-otherSection:CreateToggle("Platform", function(enabled)
+-- GROUNDWALK (GELUT V13): integrated into MountEiger's existing Other section.
+-- Keeps the tested GELUT behavior: save origin, teleport +4000 studs,
+-- create a transparent 250000 x 10 x 250000 local platform, normal Humanoid movement,
+-- and restore the saved pivot when switched OFF.
+local GROUND_TELEPORT_DEPTH = 4000
+local groundWalkEnabled = false
+local groundWalkSavedPivot = nil
+local groundWalkSavedPosition = nil
+local groundWalkPlatform = nil
+local groundWalkHeartbeat = nil
+local groundWalkRootWasAnchored = nil
+
+local function groundWalkClearObjects()
+    if groundWalkHeartbeat then
+        groundWalkHeartbeat:Disconnect()
+        groundWalkHeartbeat = nil
+    end
+    if groundWalkPlatform then
+        pcall(function()
+            groundWalkPlatform:Destroy()
+        end)
+        groundWalkPlatform = nil
+    end
+end
+
+local function groundWalkStop()
+    groundWalkEnabled = false
+    groundWalkClearObjects()
+
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+    -- Unlock the character first, then return to the exact activation transform.
+    if character and groundWalkSavedPivot then
+        pcall(function()
+            local root = character:FindFirstChild("HumanoidRootPart")
+            if root then
+                root.Anchored = false
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+            end
+
+            character:PivotTo(groundWalkSavedPivot)
+
+            if root and groundWalkRootWasAnchored ~= nil then
+                root.Anchored = groundWalkRootWasAnchored
+            end
+        end)
+    end
+
+    if humanoid then
+        humanoid.PlatformStand = false
+        humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+    end
+
+    groundWalkSavedPivot = nil
+    groundWalkSavedPosition = nil
+    groundWalkRootWasAnchored = nil
+end
+
+local function groundWalkStart()
+    local character = LocalPlayer.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+    if not character or not root or not humanoid or humanoid.Health <= 0 then
+        warn("GROUNDWALK: character is not ready.")
+        return false
+    end
+
+    groundWalkClearObjects()
+    groundWalkSavedPivot = character:GetPivot()
+    groundWalkSavedPosition = root.Position
+    groundWalkRootWasAnchored = root.Anchored
+
+    local targetPivot = groundWalkSavedPivot + Vector3.new(0, -GROUND_TELEPORT_DEPTH, 0)
+    local ok = pcall(function()
+        character:PivotTo(targetPivot)
+    end)
+
+    if not ok then
+        groundWalkSavedPivot = nil
+        groundWalkSavedPosition = nil
+        groundWalkRootWasAnchored = nil
+        return false
+    end
+
+    root = character:FindFirstChild("HumanoidRootPart")
+    humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not root or not humanoid then
+        groundWalkStop()
+        return false
+    end
+
+    local platformThickness = 10
+    local footOffset = humanoid.HipHeight + (root.Size.Y * 0.5)
+    local platformTopY = root.Position.Y - footOffset
+
+    groundWalkPlatform = Instance.new("Part")
+    groundWalkPlatform.Name = "GROUNDWALK_Platform_TEST"
+    groundWalkPlatform.Anchored = true
+    groundWalkPlatform.Size = Vector3.new(250000, 10, 250000)
+    groundWalkPlatform.CFrame = CFrame.new(
+        root.Position.X,
+        platformTopY - (platformThickness * 0.5),
+        root.Position.Z
+    )
+    groundWalkPlatform.Transparency = 1
+    groundWalkPlatform.CanCollide = true
+    groundWalkPlatform.CanTouch = false
+    groundWalkPlatform.CanQuery = false
+    groundWalkPlatform.CastShadow = false
+    groundWalkPlatform.Parent = workspace
+
+    -- Teleport first, then lock the character in place at the -4000-stud position.
+    -- Anchoring HumanoidRootPart freezes the character assembly; no flight forces are used.
+    humanoid.PlatformStand = false
+    humanoid.Sit = false
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+    root.Anchored = true
+
+    groundWalkEnabled = true
+    groundWalkHeartbeat = RunService.Heartbeat:Connect(function()
+        if not groundWalkEnabled then return end
+
+        local currentCharacter = LocalPlayer.Character
+        local currentRoot = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+        local currentHumanoid = currentCharacter and currentCharacter:FindFirstChildOfClass("Humanoid")
+
+        if not currentRoot or not currentHumanoid or currentHumanoid.Health <= 0 or not groundWalkPlatform then
+            groundWalkStop()
+            return
+        end
+    end)
+
+    return true
+end
+
+local function setGroundWalkEnabled(enabled)
+    if enabled then
+        if not groundWalkStart() then
+            groundWalkEnabled = false
+        end
+    else
+        groundWalkStop()
+    end
+end
+
+-- If the character respawns while GroundWalk is active, clear the old local platform
+-- and reset the state, matching the standalone GELUT V13 lifecycle behavior.
+LocalPlayer.CharacterAdded:Connect(function()
+    if groundWalkEnabled or groundWalkPlatform or groundWalkHeartbeat then
+        groundWalkEnabled = false
+        groundWalkClearObjects()
+        groundWalkSavedPivot = nil
+        groundWalkSavedPosition = nil
+    end
+end)
+
+-- Defense folder: AntiGrab and PlatGuard controls.
+defenseSection:CreateToggle("Platform", function(enabled)
     setPlatformEnabled(enabled)
 end)
-otherSection:CreateToggle("SkyWalk", function(enabled)
-    setSkyWalkEnabled(enabled)
+defenseSection:CreateToggle("PlatGuard", function(enabled)
+    setPlatformSafetyEnabled(enabled)
 end)
-otherSection:CreateToggle("Hide Map", function(enabled)
+defenseSection:CreateToggle("SkyWalk", function(enabled)
+    setSkyWalkEnabled(enabled)
+    Message("SkyWalk", enabled and "SkyWalk enabled" or "SkyWalk disabled", 2)
+end)
+defenseSection:CreateToggle("GroundWalk", function(enabled)
+    setGroundWalkEnabled(enabled)
+    Message("GroundWalk", enabled and "GroundWalk enabled" or "GroundWalk disabled", 2)
+end)
+figureSection:CreateToggle("Hide Map", function(enabled)
     toggleMap()
-    for _, btn in ipairs(otherSection.Buttons) do
+    for _, btn in ipairs(figureSection.Buttons) do
         if btn.Name == "ToggleBtn_Hide Map" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
             if stateLabel then
@@ -5073,14 +5748,14 @@ otherSection:CreateToggle("Hide Map", function(enabled)
         end
     end
 end)
-otherSection:CreateToggle("View Data", function(enabled)
+figureSection:CreateToggle("Stats", function(enabled)
     if enabled then
         loadAndRunPlayerDataScript()
-        for _, btn in ipairs(otherSection.Buttons) do
-            if btn.Name == "ToggleBtn_View Data" then
+        for _, btn in ipairs(figureSection.Buttons) do
+            if btn.Name == "ToggleBtn_Stats" then
                 local stateLabel = btn:FindFirstChildOfClass("TextLabel")
                 if stateLabel then
-                    stateLabel.Text = "View Data"
+                    stateLabel.Text = "Stats"
                     stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
                 end
                 break
@@ -5088,26 +5763,28 @@ otherSection:CreateToggle("View Data", function(enabled)
         end
     end
 end)
-otherSection:CreateToggle("GrabPlayer", function(enabled)
-    ToggleGrabPlayerUI()
-    for _, btn in ipairs(otherSection.Buttons) do
-        if btn.Name == "ToggleBtn_GrabPlayer" then
+combatSection:CreateToggle("PlayerGrab", function(enabled)
+    TogglePlayerGrabUI(enabled)
+    Message("PlayerGrab", enabled and "PlayerGrab enabled" or "PlayerGrab disabled", 2)
+    for _, btn in ipairs(combatSection.Buttons) do
+        if btn.Name == "ToggleBtn_PlayerGrab" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
             if stateLabel then
-                stateLabel.Text = "GrabPlayer"
+                stateLabel.Text = "PlayerGrab"
                 stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
             end
             break
         end
     end
 end)
-otherSection:CreateToggle("TP Grab", function(enabled)
+combatSection:CreateToggle("Blink Grab", function(enabled)
     ToggleTeleportGrabUI()
-    for _, btn in ipairs(otherSection.Buttons) do
-        if btn.Name == "ToggleBtn_Teleport Grab" then
+    Message("Blink Grab", enabled and "Blink Grab enabled" or "Blink Grab disabled", 2)
+    for _, btn in ipairs(combatSection.Buttons) do
+        if btn.Name == "ToggleBtn_Blink Grab" then
             local stateLabel = btn:FindFirstChildOfClass("TextLabel")
             if stateLabel then
-                stateLabel.Text = "TP Grab"
+                stateLabel.Text = "Blink Grab"
                 stateLabel.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
             end
             break
@@ -5155,13 +5832,14 @@ local function dEnzCreatorShutdownPreviousInstance()
     continuousGrabEnabled = false
     antiAnchorEnabled = false
     antiFallEnabled = false
-    slippageEliminationEnabled = false
+    escapeEnabled = false
     gravityLockEnabled = false
     runSpeedEnabled = false
     wallClipEnabled = false
     flightEnabled = false
     skyWalkEnabled = false
     platformEnabled = false
+    groundWalkEnabled = false
 
     config.autofarm = false
     config.autoCollectingCubes = false
@@ -5170,14 +5848,21 @@ local function dEnzCreatorShutdownPreviousInstance()
     config.farmMoving = false
     config.keepUnanchor = false
     config.antiFallEnabled = false
-    config.slippageEliminationEnabled = false
+    config.escapeEnabled = false
     config.gravityLockEnabled = false
     config.platformEnabled = false
+    config.groundWalkEnabled = false
 
     -- Feature-specific cleanup routines.
+    -- GroundWalk must run its own stop routine to disconnect Heartbeat,
+    -- destroy its local platform, unlock HumanoidRootPart, and restore origin.
+    if type(groundWalkStop) == "function" then
+        attempt("GroundWalk", groundWalkStop)
+    end
+    if type(disconnectActionPack) == "function" then attempt("Emotes", disconnectActionPack) end
     if type(stopAntiFall) == "function" then attempt("Anti Fall", stopAntiFall) end
-    if type(toggleSlippageElimination) == "function" then
-        attempt("No Slip", function() toggleSlippageElimination(false) end)
+    if type(setEscapeEnabled) == "function" then
+        attempt("ESCAPE", function() setEscapeEnabled(false) end)
     end
     if type(toggleGravityLock) == "function" then
         attempt("Gravity Lock", function() toggleGravityLock(false) end)
@@ -5205,6 +5890,13 @@ local function dEnzCreatorShutdownPreviousInstance()
     end
     if type(skyWalkStop) == "function" then attempt("SkyWalk", skyWalkStop) end
     if type(removeBigPlatform) == "function" then attempt("Platform", removeBigPlatform) end
+    if type(removePlatformSafety) == "function" then
+        attempt("PlatGuard", function()
+            platformSafetyEnabled = false
+            config.platformSafetyEnabled = false
+            removePlatformSafety()
+        end)
+    end
     if type(restoreWallClipParts) == "function" then attempt("Wall Clip restore", restoreWallClipParts) end
     if type(clearFlightForces) == "function" then attempt("Flight forces", clearFlightForces) end
 
@@ -5212,7 +5904,7 @@ local function dEnzCreatorShutdownPreviousInstance()
     local ownedConnections = {
         cubeLootHeartbeatConnection, cubeLootAddedConnection, cubeLootRemovingConnection,
         candyLootAddedConnection, candyLootRemovingConnection, antiAnchorConnection,
-        antiFallConnection, slippageConnection, gravityLockConnection,
+        antiFallConnection, escapeConnection, gravityLockConnection,
         runSpeedConnection, wallClipConnection, skyWalkHeartbeat, continuousGrabConnection
     }
     for index, connection in ipairs(ownedConnections) do
@@ -5224,7 +5916,7 @@ local function dEnzCreatorShutdownPreviousInstance()
     end
 
     if grabPlayerUI then
-        attempt("GrabPlayer UI", function() grabPlayerUI:Destroy(); grabPlayerUI = nil end)
+        attempt("PlayerGrab UI", function() grabPlayerUI:Destroy(); grabPlayerUI = nil end)
     end
     if teleportGrabUI then
         attempt("TP Grab UI", function() teleportGrabUI:Destroy(); teleportGrabUI = nil end)
