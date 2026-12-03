@@ -639,12 +639,27 @@ function UI:NewSection(title)
 end
 function UI:Message(Title, Text, Time)
     local notification = Instance.new("ScreenGui")
-    notification.Name = "Notification_" .. math.random(1000, 9999)
-    notification.Parent = syn and CoreGui or PlayerGui
+    notification.Name = "Notification_" .. tostring(math.random(1000, 9999))
+    notification.ResetOnSpawn = false
+    notification.IgnoreGuiInset = true
+    notification.DisplayOrder = 1000
+
+    local notificationParent = (syn and CoreGui) or PlayerGui
+    local notificationCount = 0
+    for _, child in ipairs(notificationParent:GetChildren()) do
+        if child:IsA("ScreenGui") and string.sub(child.Name, 1, 13) == "Notification_" then
+            notificationCount += 1
+        end
+    end
+
+    notification.Parent = notificationParent
     local frame = Instance.new("Frame")
     frame.Size = UDim2.new(0, 300, 0, 80)
-    frame.Position = UDim2.new(1, -310, 0, 10 + (#notification.Parent:GetChildren() * 90))
+    frame.AnchorPoint = Vector2.new(1, 0)
+    frame.Position = UDim2.new(1, -10, 0, 10 + (notificationCount * 90))
     frame.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+    frame.BackgroundTransparency = 0
+    frame.BorderSizePixel = 0
     frame.Parent = notification
     local corner = Instance.new("UICorner")
     corner.CornerRadius = UDim.new(0, 8)
