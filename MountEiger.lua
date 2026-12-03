@@ -577,11 +577,6 @@ function UI:NewSection(title)
             section.ContentY = section.ContentY + 31
         end
         table.insert(section.Buttons, btn)
-        -- Allow lifecycle events to reset this toggle without a simulated click.
-        function btn:SetToggleState(state)
-            toggleState = state == true
-            self.BackgroundColor3 = toggleState and UI.Theme.Auto or UI.Theme.Off
-        end
         return btn
     end
     function section:CreateButton(text, callback)
@@ -4382,7 +4377,7 @@ local function setFlightEnabled(enabled)
 end
 
 -- Place Wall Clip beside Anti Fall, then Flight Mode with its speed field.
-local wallClipToggle = figureSection:CreateToggle("Wall Clip", function(enabled)
+figureSection:CreateToggle("Wall Clip", function(enabled)
     setWallClipEnabled(enabled)
 end)
 
@@ -4483,7 +4478,8 @@ task.spawn(function()
     if humanoid then humanoid.PlatformStand = false end
 end)
 
--- GELUT WALL CLIP: preserve each part's original CanCollide value and restore it on OFF.
+-- GELUT WALL NOCLIP CORE integrated into MountEiger toggle.
+-- Original CanCollide values are restored when switched OFF and on respawn.
 local wallClipEnabled = false
 local wallClipConnection = nil
 local wallClipOriginal = setmetatable({}, {__mode = "k"})
@@ -4513,11 +4509,7 @@ local function setWallClipEnabled(enabled)
     end
 
     wallClipConnection = RunService.Stepped:Connect(function()
-        if not mainUI or not mainUI.MainGui or not mainUI.MainGui.Parent
-            or not wallClipEnabled then
-            return
-        end
-
+        if not wallClipEnabled then return end
         local character = LocalPlayer.Character
         if not character then return end
 
@@ -4534,16 +4526,14 @@ local function setWallClipEnabled(enabled)
     end)
 end
 
+-- Respawn always returns collision to normal and leaves Wall Clip OFF.
 LocalPlayer.CharacterAdded:Connect(function()
-    -- Respawn is a safety reset: stop noclip, restore old parts, and show OFF.
-    if wallClipEnabled then
-        setWallClipEnabled(false)
-        if wallClipToggle then
-            wallClipToggle:SetToggleState(false)
-        end
-    else
-        restoreWallClipParts()
+    wallClipEnabled = false
+    if wallClipConnection then
+        wallClipConnection:Disconnect()
+        wallClipConnection = nil
     end
+    restoreWallClipParts()
 end)
 local invisibilityGui = nil
 local invisibilityConnections = {}
