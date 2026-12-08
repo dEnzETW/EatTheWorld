@@ -2815,7 +2815,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -52, 1, 0)
 title.Position = UDim2.fromOffset(6, 0)
 title.BackgroundTransparency = 1
-title.Text = "dEnzCreator VÂ²"
+title.Text = "dEnzCreator V2"
 title.TextColor3 = Color3.new(1, 1, 1)
 title.TextSize = 10
 title.Font = Enum.Font.GothamBold
@@ -2824,7 +2824,7 @@ title.Parent = header
 local minimize = Instance.new("TextButton")
 minimize.Size = UDim2.fromOffset(20, 20)
 minimize.Position = UDim2.new(1, -42, 0, 1)
-minimize.Text = "â€“"
+minimize.Text = "-"
 minimize.TextSize = 16
 minimize.Font = Enum.Font.GothamBold
 minimize.TextColor3 = Color3.new(1, 1, 1)
@@ -2869,7 +2869,7 @@ local function makeAccordionHeader(name, order, labelText, initiallyExpanded)
     toggle.Position = UDim2.new(1, -25, 0, 2)
     toggle.BackgroundColor3 = Color3.fromRGB(62, 60, 91)
     toggle.BorderSizePixel = 0
-    toggle.Text = initiallyExpanded and "âˆ’" or "+"
+    toggle.Text = initiallyExpanded and "-" or "+"
     toggle.TextColor3 = Color3.new(1, 1, 1)
     toggle.TextSize = 15
     toggle.Font = Enum.Font.GothamBold
@@ -2912,6 +2912,13 @@ runtimeBlock.TextYAlignment = Enum.TextYAlignment.Center
 runtimeBlock.Parent = statusContent
 
 local autoFolderHeader, controlsFolderButton = makeAccordionHeader("Auto", 4, "Auto", false)
+-- AUTO category accent: green text + green-tinted folder background.
+local AUTO_ACCENT = Color3.fromRGB(35, 150, 112)
+local AUTO_HEADER_BG = Color3.fromRGB(25, 76, 65)
+autoFolderHeader.BackgroundColor3 = AUTO_HEADER_BG
+local autoHeaderLabel = autoFolderHeader:FindFirstChild("AutoLabel")
+if autoHeaderLabel then autoHeaderLabel.TextColor3 = Color3.fromRGB(91, 220, 169) end
+controlsFolderButton.BackgroundColor3 = Color3.fromRGB(35, 105, 82)
 
 local controlsContent = Instance.new("Frame")
 controlsContent.Name = "ControlsContent"
@@ -3158,19 +3165,19 @@ local minimized = false
 characterFolderButton.Activated:Connect(function()
     characterExpanded = not characterExpanded
     characterContent.Visible = characterExpanded
-    characterFolderButton.Text = characterExpanded and "âˆ’" or "+"
+    characterFolderButton.Text = characterExpanded and "-" or "+"
 end)
 
 controlsFolderButton.Activated:Connect(function()
     controlsExpanded = not controlsExpanded
     controlsContent.Visible = controlsExpanded
-    controlsFolderButton.Text = controlsExpanded and "âˆ’" or "+"
+    controlsFolderButton.Text = controlsExpanded and "-" or "+"
 end)
 
 statusFolderButton.Activated:Connect(function()
     statusExpanded = not statusExpanded
     statusContent.Visible = statusExpanded
-    statusFolderButton.Text = statusExpanded and "âˆ’" or "+"
+    statusFolderButton.Text = statusExpanded and "-" or "+"
 end)
 
 minimize.Activated:Connect(function()
@@ -3181,7 +3188,7 @@ minimize.Activated:Connect(function()
     characterContent.Visible = not minimized and characterExpanded
     statusFolderHeader.Visible = not minimized
     statusContent.Visible = not minimized and statusExpanded
-    minimize.Text = minimized and "+" or "âˆ’"
+    minimize.Text = minimized and "+" or "-"
 end)
 close.Activated:Connect(function()
     running, CFG.Farm = false, false
