@@ -2965,139 +2965,6 @@ characterLayout.FillDirectionMaxCells = 2
 characterLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 characterLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
--- ===== Defense folder | Anti Fall (MountEiger source logic) =====
--- Keep Defense internals inside a private scope to avoid adding many
--- top-level locals to the already-large main script chunk.
-local Defense = { expanded = false }
-do
-    local DEFENSE_ACCENT = Color3.fromRGB(150, 48, 65)
-    local DEFENSE_BACKGROUND = Color3.fromRGB(43, 30, 42)
-    local defenseFolderHeader, defenseFolderButton =
-        makeAccordionHeader("Defense", 8, "Defense", false)
-    Defense.folderHeader = defenseFolderHeader
-    Defense.folderButton = defenseFolderButton
-    defenseFolderHeader.BackgroundColor3 = DEFENSE_ACCENT
-    defenseFolderButton.BackgroundColor3 = DEFENSE_ACCENT
-    local defenseHeaderLabel = defenseFolderHeader:FindFirstChild("DefenseLabel")
-    if defenseHeaderLabel then
-        defenseHeaderLabel.TextColor3 = Color3.new(1, 1, 1)
-    end
-
-    local defenseContent = Instance.new("Frame")
-    Defense.content = defenseContent
-    defenseContent.Name = "DefenseContent"
-    defenseContent.LayoutOrder = 9
-    defenseContent.Size = UDim2.new(1, 0, 0, 0)
-    defenseContent.AutomaticSize = Enum.AutomaticSize.Y
-    defenseContent.BackgroundColor3 = DEFENSE_BACKGROUND
-    defenseContent.BackgroundTransparency = 0
-    defenseContent.BorderSizePixel = 0
-    defenseContent.Visible = false
-    defenseContent.Parent = frame
-    Instance.new("UICorner", defenseContent).CornerRadius = UDim.new(0, 6)
-    local defensePadding = Instance.new("UIPadding", defenseContent)
-    defensePadding.PaddingLeft = UDim.new(0, 6)
-    defensePadding.PaddingRight = UDim.new(0, 6)
-    defensePadding.PaddingTop = UDim.new(0, 4)
-    defensePadding.PaddingBottom = UDim.new(0, 4)
-    local defenseLayout = Instance.new("UIGridLayout", defenseContent)
-    defenseLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    defenseLayout.CellSize = UDim2.new(0.5, -2, 0, 25)
-    defenseLayout.CellPadding = UDim2.fromOffset(4, 4)
-    defenseLayout.FillDirectionMaxCells = 2
-    defenseLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-    defenseLayout.VerticalAlignment = Enum.VerticalAlignment.Top
-
-    local antiFallEnabled = false
-    local antiFallConnection = nil
-    local antiFallCharacterConnection = nil
-    local antiFallToggle = nil
-
-    -- MountEiger source logic: getRespawnPosition()
-    local function getRespawnPosition()
-        local baseplate = Workspace:FindFirstChild("Baseplate")
-        if baseplate then
-            return baseplate.Position + Vector3.new(0, 40, 0), baseplate.Position.Y
-        else
-            return Vector3.new(0, 40, 0), 0
-        end
-    end
-
-    -- MountEiger source logic: startAntiFall(character)
-    local function startAntiFall(character)
-        if antiFallConnection and antiFallConnection.Connected then
-            antiFallConnection:Disconnect()
-        end
-        antiFallConnection = RunService.Heartbeat:Connect(function()
-            if not antiFallEnabled then return end
-            if not character or not character.Parent then return end
-            local root = character:FindFirstChild("HumanoidRootPart")
-            local humanoid = character:FindFirstChildOfClass("Humanoid")
-            if not root or not humanoid or humanoid.Health <= 0 then return end
-            local respawnPos, baseY = getRespawnPosition()
-            if root.Position.Y < baseY then
-                root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
-                root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
-                character:PivotTo(CFrame.new(respawnPos))
-            end
-        end)
-    end
-
-    -- MountEiger source logic: stopAntiFall()
-    local function stopAntiFall()
-        if antiFallConnection and antiFallConnection.Connected then
-            antiFallConnection:Disconnect()
-            antiFallConnection = nil
-        end
-    end
-
-    local function setAntiFallEnabled(enabled)
-        antiFallEnabled = enabled == true
-        if antiFallEnabled then
-            local char = player.Character
-            if char and char.Parent then
-                startAntiFall(char)
-            end
-        else
-            stopAntiFall()
-        end
-        if antiFallToggle then
-            antiFallToggle.BackgroundColor3 = antiFallEnabled and DEFENSE_ACCENT or toggleOffColor
-        end
-    end
-    Defense.setEnabled = setAntiFallEnabled
-
-    antiFallToggle = Instance.new("TextButton")
-    antiFallToggle.Name = "AntiFallToggle"
-    antiFallToggle.LayoutOrder = 1
-    antiFallToggle.Size = UDim2.new(0.5, -2, 0, 25)
-    antiFallToggle.BackgroundColor3 = toggleOffColor
-    antiFallToggle.BorderSizePixel = 0
-    antiFallToggle.Text = "Anti Fall"
-    antiFallToggle.TextColor3 = Color3.new(1, 1, 1)
-    antiFallToggle.TextSize = 10
-    antiFallToggle.Font = Enum.Font.GothamSemibold
-    antiFallToggle.Parent = defenseContent
-    Instance.new("UICorner", antiFallToggle).CornerRadius = UDim.new(0, 7)
-    antiFallToggle.Activated:Connect(function()
-        setAntiFallEnabled(not antiFallEnabled)
-    end)
-
-    -- Keep Anti Fall active after respawn while its toggle remains ON.
-    antiFallCharacterConnection = player.CharacterAdded:Connect(function(newCharacter)
-        task.wait(0.5)
-        if antiFallEnabled then
-            startAntiFall(newCharacter)
-        end
-    end)
-    Defense.disconnectCharacter = function()
-        if antiFallCharacterConnection then
-            antiFallCharacterConnection:Disconnect()
-            antiFallCharacterConnection = nil
-        end
-    end
-end
-
 local emotesEnabled = false
 local emotesToggle = Instance.new("TextButton")
 emotesToggle.Name = "EmotesToggle"
@@ -3218,19 +3085,31 @@ wallClipToggle.MouseButton1Click:Connect(function()
     end)
 end)
 
--- Character grid: row 1 Emotes + WallClip; row 2 Hide Maps placeholder + ESP.
-local hideMapsPlaceholder = Instance.new("TextButton")
-hideMapsPlaceholder.Name = "HideMapsPlaceholder"
-hideMapsPlaceholder.LayoutOrder = 3
-hideMapsPlaceholder.Size = UDim2.new(0.5, -2, 0, 25)
-hideMapsPlaceholder.BackgroundColor3 = toggleOffColor
-hideMapsPlaceholder.BorderSizePixel = 0
-hideMapsPlaceholder.Text = "Hide Maps"
-hideMapsPlaceholder.TextColor3 = Color3.new(1, 1, 1)
-hideMapsPlaceholder.TextSize = 10
-hideMapsPlaceholder.Font = Enum.Font.GothamSemibold
-hideMapsPlaceholder.Parent = characterContent
-Instance.new("UICorner", hideMapsPlaceholder).CornerRadius = UDim.new(0, 7)
+-- Character grid: row 1 Emotes + WallClip; row 2 Hide Maps + ESP.
+local hideMapsToggle = Instance.new("TextButton")
+hideMapsToggle.Name = "HideMapsToggle"
+hideMapsToggle.LayoutOrder = 3
+hideMapsToggle.Size = UDim2.new(0.5, -2, 0, 25)
+hideMapsToggle.BackgroundColor3 = hiddenMapsEnabled and CHARACTER_ACCENT or toggleOffColor
+hideMapsToggle.BorderSizePixel = 0
+hideMapsToggle.Text = "Hide Maps"
+hideMapsToggle.TextColor3 = Color3.new(1, 1, 1)
+hideMapsToggle.TextSize = 10
+hideMapsToggle.Font = Enum.Font.GothamSemibold
+hideMapsToggle.Parent = characterContent
+Instance.new("UICorner", hideMapsToggle).CornerRadius = UDim.new(0, 7)
+hideMapsToggle.Activated:Connect(function()
+    local enabled = not hiddenMapsEnabled
+    setHiddenMaps(enabled)
+    hideMapsToggle.BackgroundColor3 = enabled and CHARACTER_ACCENT or toggleOffColor
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "Hide Maps",
+            Text = enabled and "Hide Maps enabled" or "Hide Maps disabled",
+            Duration = 2
+        })
+    end)
+end)
 
 local espToggle = Instance.new("TextButton")
 espToggle.Name = "ESPToggle"
@@ -3933,12 +3812,6 @@ characterFolderButton.Activated:Connect(function()
     characterFolderButton.Text = characterExpanded and "-" or "+"
 end)
 
-Defense.folderButton.Activated:Connect(function()
-    Defense.expanded = not Defense.expanded
-    Defense.content.Visible = Defense.expanded
-    Defense.folderButton.Text = Defense.expanded and "-" or "+"
-end)
-
 controlsFolderButton.Activated:Connect(function()
     controlsExpanded = not controlsExpanded
     controlsContent.Visible = controlsExpanded
@@ -3958,8 +3831,6 @@ minimize.Activated:Connect(function()
     characterFolderHeader.Visible = not minimized
     characterContent.Visible = not minimized and characterExpanded
     setESPPanelVisible(not minimized and characterExpanded)
-    Defense.folderHeader.Visible = not minimized
-    Defense.content.Visible = not minimized and Defense.expanded
     statusFolderHeader.Visible = not minimized
     statusContent.Visible = not minimized and statusExpanded
     minimize.Text = minimized and "+" or "-"
@@ -3971,8 +3842,6 @@ close.Activated:Connect(function()
     autoClaimEnabled = false
     lootCoinsCandyEnabled = false
     emotesEnabled = false
-    Defense.setEnabled(false)
-    Defense.disconnectCharacter()
     pcall(disconnectActionPack)
     pcall(cleanupStandaloneESP)
     pcall(setWallClipEnabled, false)
@@ -4096,8 +3965,6 @@ gui.AncestryChanged:Connect(function(_, parent)
         autoClaimEnabled = false
         lootCoinsCandyEnabled = false
         emotesEnabled = false
-        Defense.setEnabled(false)
-        Defense.disconnectCharacter()
         pcall(disconnectActionPack)
         pcall(setWallClipEnabled, false)
         pcall(cleanupStandaloneESP)
@@ -4127,5 +3994,5 @@ gui.AncestryChanged:Connect(function(_, parent)
     end
 end)
 print("[dEnzCreator STAGE 8 RAYCAST FLOOR] LocalChunkManager/Animate transition handling; Raycast detects map surface before Map/Chunks detach; roots restored when AutoFarm turns OFF; Grab/Eat animation 5x; Grab/post-Grab delays 0.02s/12.")
-print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + Hide Maps placeholder + ESP Player List, Defense > Anti Fall loaded.")
+print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + Hide Maps + ESP Player List loaded.")
 print("[dEnzCreator] V2 UI and MountEiger feature modules initialized.")
