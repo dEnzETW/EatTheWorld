@@ -3029,33 +3029,36 @@ characterLayout.FillDirectionMaxCells = 2
 characterLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 characterLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
--- DEFENSE folder follows the existing Auto/Character accordion structure.
-local DEFENSE_ACCENT = Color3.fromRGB(190, 76, 86)
-local DEFENSE_UI = {}
-DEFENSE_UI.header, DEFENSE_UI.button = makeAccordionHeader("Defense", 8, "Defense", false)
-DEFENSE_UI.header.BackgroundColor3 = DEFENSE_ACCENT
-DEFENSE_UI.button.BackgroundColor3 = DEFENSE_ACCENT
+-- Defense folder shell. Locals are scoped inside this block to avoid
+-- increasing the main chunk's active local-register usage.
+do
+    local defenseHeader, defenseButton = makeAccordionHeader("Defense", 8, "Defense", false)
+    local defenseContent = Instance.new("Frame")
+    defenseContent.Name = "DefenseContent"
+    defenseContent.LayoutOrder = 9
+    defenseContent.Size = UDim2.new(1, 0, 0, 0)
+    defenseContent.AutomaticSize = Enum.AutomaticSize.Y
+    defenseContent.BackgroundTransparency = 1
+    defenseContent.Visible = false
+    defenseContent.Parent = frame
 
-DEFENSE_UI.content = Instance.new("Frame")
-DEFENSE_UI.content.Name = "DefenseContent"
-DEFENSE_UI.content.LayoutOrder = 9
-DEFENSE_UI.content.Size = UDim2.new(1, 0, 0, 0)
-DEFENSE_UI.content.AutomaticSize = Enum.AutomaticSize.Y
-DEFENSE_UI.content.BackgroundTransparency = 1
-DEFENSE_UI.content.Visible = false
-DEFENSE_UI.content.Parent = frame
+    local defenseLayout = Instance.new("UIGridLayout", defenseContent)
+    defenseLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    defenseLayout.CellSize = UDim2.new(0.5, -2, 0, 25)
+    defenseLayout.CellPadding = UDim2.fromOffset(4, 4)
+    defenseLayout.FillDirectionMaxCells = 2
+    defenseLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    defenseLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
-DEFENSE_UI.layout = Instance.new("UIGridLayout", DEFENSE_UI.content)
-DEFENSE_UI.layout.SortOrder = Enum.SortOrder.LayoutOrder
-DEFENSE_UI.layout.CellSize = UDim2.new(0.5, -2, 0, 25)
-DEFENSE_UI.layout.CellPadding = UDim2.fromOffset(4, 4)
-DEFENSE_UI.layout.FillDirectionMaxCells = 2
-DEFENSE_UI.layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-DEFENSE_UI.layout.VerticalAlignment = Enum.VerticalAlignment.Top
-DEFENSE_UI.expanded = false
-DEFENSE_UI.enabled = false
-DEFENSE_UI.heartbeat = nil
-DEFENSE_UI.characterAdded = nil
+    local defenseExpanded = false
+    defenseContent:SetAttribute("Expanded", false)
+    defenseButton.Activated:Connect(function()
+        defenseExpanded = not defenseExpanded
+        defenseContent:SetAttribute("Expanded", defenseExpanded)
+        defenseContent.Visible = defenseExpanded
+        defenseButton.Text = defenseExpanded and "-" or "+"
+    end)
+end
 
 local emotesEnabled = false
 local emotesToggle = Instance.new("TextButton")
@@ -3782,7 +3785,7 @@ local function safetyGuardStep()
     warn("[dEnzCreator Protect] Safety Guard stopped AutoFarm: required character components unavailable.")
 end
 
-local function makeToggle(label, order, color, initial, callback, targetContent)
+local function makeToggle(label, order, color, initial, callback)
     local b = Instance.new("TextButton")
     b.Name = label:gsub("%s+", "") .. "Toggle"
     b.LayoutOrder = order
@@ -3794,7 +3797,7 @@ local function makeToggle(label, order, color, initial, callback, targetContent)
     b.TextSize = 9
     b.Font = Enum.Font.GothamSemibold
     b.TextWrapped = true
-    b.Parent = targetContent or controlsContent
+    b.Parent = controlsContent
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
     local enabled = initial
     b.Activated:Connect(function()
@@ -3803,70 +3806,6 @@ local function makeToggle(label, order, color, initial, callback, targetContent)
         callback(enabled)
     end)
     return b
-end
-
--- Anti Fall core copied from the successfully tested MountEiger standalone.
-function DEFENSE_UI.getRespawnPosition()
-    local baseplate = Workspace:FindFirstChild("Baseplate")
-    if baseplate then
-        return baseplate.Position + Vector3.new(0, 40, 0), baseplate.Position.Y
-    else
-        return Vector3.new(0, 40, 0), 0
-    end
-end
-
-function DEFENSE_UI.stop()
-    if DEFENSE_UI.heartbeat and DEFENSE_UI.heartbeat.Connected then
-        DEFENSE_UI.heartbeat:Disconnect()
-        DEFENSE_UI.heartbeat = nil
-    end
-end
-
-function DEFENSE_UI.start(character)
-    if DEFENSE_UI.heartbeat and DEFENSE_UI.heartbeat.Connected then
-        DEFENSE_UI.heartbeat:Disconnect()
-    end
-    DEFENSE_UI.heartbeat = RunService.Heartbeat:Connect(function()
-        if not DEFENSE_UI.enabled then return end
-        if not character or not character.Parent then return end
-        local root = character:FindFirstChild("HumanoidRootPart")
-        local humanoid = character:FindFirstChildOfClass("Humanoid")
-        if not root or not humanoid or humanoid.Health <= 0 then return end
-        local respawnPos, baseY = DEFENSE_UI.getRespawnPosition()
-        if root.Position.Y < baseY then
-            root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
-            root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
-            character:PivotTo(CFrame.new(respawnPos))
-        end
-    end)
-end
-
-DEFENSE_UI.toggle = makeToggle("Anti Fall", 1, DEFENSE_ACCENT, false, function(on)
-    DEFENSE_UI.enabled = on
-    if on then
-        local character = player.Character
-        if character and character.Parent then
-            DEFENSE_UI.start(character)
-        end
-    else
-        DEFENSE_UI.stop()
-    end
-end, DEFENSE_UI.content)
-
-DEFENSE_UI.characterAdded = player.CharacterAdded:Connect(function(newCharacter)
-    task.wait(0.5)
-    if DEFENSE_UI.enabled and running then
-        DEFENSE_UI.start(newCharacter)
-    end
-end)
-
-function DEFENSE_UI.cleanup()
-    DEFENSE_UI.enabled = false
-    DEFENSE_UI.stop()
-    if DEFENSE_UI.characterAdded then
-        DEFENSE_UI.characterAdded:Disconnect()
-        DEFENSE_UI.characterAdded = nil
-    end
 end
 
 local autoEatToggle = makeToggle("Auto Eat", 1, AUTO_ACCENT, CFG.AutoEat, function(on)
@@ -3973,12 +3912,6 @@ characterExpanded = false
 local statusExpanded = false
 minimized = false
 
-DEFENSE_UI.button.Activated:Connect(function()
-    DEFENSE_UI.expanded = not DEFENSE_UI.expanded
-    DEFENSE_UI.content.Visible = DEFENSE_UI.expanded
-    DEFENSE_UI.button.Text = DEFENSE_UI.expanded and "-" or "+"
-end)
-
 characterFolderButton.Activated:Connect(function()
     characterExpanded = not characterExpanded
     characterContent.Visible = characterExpanded
@@ -4005,8 +3938,13 @@ minimize.Activated:Connect(function()
     characterFolderHeader.Visible = not minimized
     characterContent.Visible = not minimized and characterExpanded
     setESPPanelVisible(not minimized and characterExpanded)
-    DEFENSE_UI.header.Visible = not minimized
-    DEFENSE_UI.content.Visible = not minimized and DEFENSE_UI.expanded
+    if frame:FindFirstChild("DefenseHeader") then
+        frame:FindFirstChild("DefenseHeader").Visible = not minimized
+    end
+    if frame:FindFirstChild("DefenseContent") then
+        frame:FindFirstChild("DefenseContent").Visible =
+            not minimized and frame:FindFirstChild("DefenseContent"):GetAttribute("Expanded") == true
+    end
     statusFolderHeader.Visible = not minimized
     statusContent.Visible = not minimized and statusExpanded
     minimize.Text = minimized and "+" or "-"
@@ -4020,7 +3958,6 @@ close.Activated:Connect(function()
     emotesEnabled = false
     pcall(disconnectActionPack)
     pcall(cleanupStandaloneESP)
-    pcall(DEFENSE_UI.cleanup)
     pcall(setWallClipEnabled, false)
     local playerScripts = player:FindFirstChild("PlayerScripts")
     local cubeVis = playerScripts and playerScripts:FindFirstChild("CubeVis")
@@ -4144,7 +4081,6 @@ gui.AncestryChanged:Connect(function(_, parent)
         lootCoinsCandyEnabled = false
         emotesEnabled = false
         pcall(disconnectActionPack)
-        pcall(DEFENSE_UI.cleanup)
         pcall(setWallClipEnabled, false)
         pcall(cleanupStandaloneESP)
         if wallClipCharacterConnection then
@@ -4173,5 +4109,5 @@ gui.AncestryChanged:Connect(function(_, parent)
     end
 end)
 print("[dEnzCreator STAGE 8 RAYCAST FLOOR] LocalChunkManager/Animate transition handling; Raycast detects map surface before Map/Chunks detach; roots restored when AutoFarm turns OFF; Grab/Eat animation 5x; Grab/post-Grab delays 0.02s/12.")
-print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + MountEiger Hide Maps + ESP Player List, Defense > Anti Fall loaded.")
+print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + MountEiger Hide Maps + ESP Player List loaded.")
 print("[dEnzCreator] V2 UI and MountEiger feature modules initialized.")
