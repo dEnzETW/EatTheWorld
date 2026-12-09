@@ -2817,7 +2817,7 @@ title.Position = UDim2.fromOffset(6, 0)
 title.BackgroundTransparency = 1
 title.Text = "dEnzCreator V2"
 title.TextColor3 = Color3.new(1, 1, 1)
-title.TextSize = 10
+title.TextSize = 11
 title.Font = Enum.Font.GothamBold
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Parent = header
@@ -2834,7 +2834,7 @@ Instance.new("UICorner", minimize).CornerRadius = UDim.new(1, 0)
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(20, 20)
 close.Position = UDim2.new(1, -21, 0, 1)
-close.Text = "Ã—"
+close.Text = "X"
 close.TextSize = 16
 close.Font = Enum.Font.GothamBold
 close.TextColor3 = Color3.new(1, 1, 1)
@@ -2858,7 +2858,7 @@ local function makeAccordionHeader(name, order, labelText, initiallyExpanded)
     label.BackgroundTransparency = 1
     label.Text = labelText
     label.TextColor3 = Color3.new(1, 1, 1)
-    label.TextSize = 9
+    label.TextSize = 11
     label.Font = Enum.Font.GothamBold
     label.TextXAlignment = Enum.TextXAlignment.Left
     label.Parent = bar
@@ -2913,12 +2913,12 @@ runtimeBlock.Parent = statusContent
 
 local autoFolderHeader, controlsFolderButton = makeAccordionHeader("Auto", 4, "Auto", false)
 -- AUTO category accent: green text + green-tinted folder background.
-local AUTO_ACCENT = Color3.fromRGB(35, 150, 112)
-local AUTO_HEADER_BG = Color3.fromRGB(25, 76, 65)
-autoFolderHeader.BackgroundColor3 = AUTO_HEADER_BG
+local AUTO_ACCENT = Color3.fromRGB(35, 150, 112) -- same green as Auto Eat
+-- Keep the AUTO folder and its expand control on the exact Auto Eat green.
+autoFolderHeader.BackgroundColor3 = AUTO_ACCENT
 local autoHeaderLabel = autoFolderHeader:FindFirstChild("AutoLabel")
-if autoHeaderLabel then autoHeaderLabel.TextColor3 = Color3.fromRGB(91, 220, 169) end
-controlsFolderButton.BackgroundColor3 = Color3.fromRGB(35, 105, 82)
+if autoHeaderLabel then autoHeaderLabel.TextColor3 = Color3.new(1, 1, 1) end
+controlsFolderButton.BackgroundColor3 = AUTO_ACCENT
 
 local controlsContent = Instance.new("Frame")
 controlsContent.Name = "ControlsContent"
@@ -3030,7 +3030,7 @@ local function safetyGuardStep()
     if cubeVis then cubeVis.Enabled = true end
     if autoFarmToggle then
         autoFarmToggle.Text = "Auto Farm"
-        autoFarmToggle.BackgroundColor3 = Color3.fromRGB(54, 52, 76)
+        autoFarmToggle.BackgroundColor3 = toggleOffColor
     end
     setCharacterTransition(false)
     restoreWorldRoots()
@@ -3065,7 +3065,7 @@ local function makeToggle(label, order, color, initial, callback)
     return b
 end
 
-local autoEatToggle = makeToggle("Auto Eat", 1, Color3.fromRGB(35, 150, 112), CFG.AutoEat, function(on)
+local autoEatToggle = makeToggle("Auto Eat", 1, AUTO_ACCENT, CFG.AutoEat, function(on)
     CFG.AutoEat = on
     -- Loot collection follows either active farming mode.
     -- Auto Eat in public mode must collect Cube + Candy too.
@@ -3083,7 +3083,7 @@ local autoEatToggle = makeToggle("Auto Eat", 1, Color3.fromRGB(35, 150, 112), CF
     print("[dEnzCreator Auto Eat]", on and "ON" or "OFF")
 end)
 
-autoFarmToggle = makeToggle("Auto Farm", 2, Color3.fromRGB(35, 150, 112), CFG.Farm, function(on)
+autoFarmToggle = makeToggle("Auto Farm", 2, AUTO_ACCENT, CFG.Farm, function(on)
     CFG.Farm = on
     -- Keep loot collection running if Auto Eat remains enabled.
     lootCoinsCandyEnabled = on or CFG.AutoEat or modeGlitchEnabled
@@ -3142,12 +3142,12 @@ local function claimRewardsStep()
         pcall(function() spinEvent:FireServer() end)
     end
 end
-makeToggle("Rewards", 3, Color3.fromRGB(133, 89, 195), false, function(on)
+makeToggle("Rewards", 3, AUTO_ACCENT, false, function(on)
     autoClaimEnabled = on
 end)
 
 -- Glitch Mode owns its Grab > Eat 1 > Eat 2 > Throw + clockwise spiral teleport cycle.
-local glitchModeToggle = makeToggle("Glitch Mode", 4, Color3.fromRGB(66, 126, 190), false, function(on)
+local glitchModeToggle = makeToggle("Glitch Mode", 4, AUTO_ACCENT, false, function(on)
     setModeGlitchEnabled(on)
     lootCoinsCandyEnabled = on or CFG.AutoEat or CFG.Farm
     lastCubeLootScanAt = 0
