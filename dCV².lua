@@ -1,3 +1,4 @@
+print("[dEnzCreator] Loader entered.")
 local WHITELIST_URL =
     "https://raw.githubusercontent.com/dEnzETW/EatTheWorld/refs/heads/main/WhiteList.lua"
 local whitelistOK, whitelistResult = pcall(function()
@@ -19,6 +20,7 @@ if not whitelistOK or whitelistResult ~= true then
     end)
     return
 end
+print("[dEnzCreator] Whitelist passed; initializing V2 panel.")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -2779,7 +2781,11 @@ end
 local gui = Instance.new("ScreenGui")
 gui.Name = "dEnzCreator_ETW"
 gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 999
+gui.Enabled = true
 gui.Parent = player:WaitForChild("PlayerGui")
+print("[dEnzCreator] Main ScreenGui parented to PlayerGui.")
 local frame = Instance.new("Frame")
 frame.Name = "Main"
 frame.Size = UDim2.fromOffset(140, 0)
@@ -3066,7 +3072,7 @@ wallClipToggle.TextSize = 10
 wallClipToggle.Font = Enum.Font.GothamSemibold
 wallClipToggle.Parent = characterContent
 Instance.new("UICorner", wallClipToggle).CornerRadius = UDim.new(0, 7)
-wallClipToggle.Activated:Connect(function()
+wallClipToggle.MouseButton1Click:Connect(function()
     local enabled = not wallClipEnabled
     setWallClipEnabled(enabled)
     wallClipToggle.BackgroundColor3 = enabled and CHARACTER_ACCENT or toggleOffColor
@@ -3287,11 +3293,20 @@ local function startPlayerESPUpdateLoop()
     end)
 end
 
+-- Forward declaration: setPlayerESPEnabled must capture this local function,
+-- not resolve bindESPPlayerEvents as a global.
+local bindESPPlayerEvents
+local disconnectESPConnections
+
 local function setPlayerESPEnabled(enabled)
     local nextEnabled = enabled == true
     if playerESPEnabled == nextEnabled then return end
     playerESPEnabled = nextEnabled
     if playerESPEnabled then
+        if not bindESPPlayerEvents then
+            playerESPEnabled = false
+            error("ESP player-event binder is not initialized")
+        end
         bindESPPlayerEvents()
         for _, targetPlayer in ipairs(Players:GetPlayers()) do
             updatePlayerStatsESP(targetPlayer)
@@ -3299,6 +3314,7 @@ local function setPlayerESPEnabled(enabled)
         startPlayerESPUpdateLoop()
     else
         espLoopGeneration = espLoopGeneration + 1
+        disconnectESPConnections()
         for _, entry in pairs(espObjects) do
             if entry.billboard then entry.billboard.Enabled = false end
         end
@@ -3312,7 +3328,7 @@ local function trackESPConnection(connection)
     return connection
 end
 
-local function disconnectESPConnections()
+disconnectESPConnections = function()
     for index = #espConnections, 1, -1 do
         local connection = espConnections[index]
         if connection then
@@ -3322,7 +3338,7 @@ local function disconnectESPConnections()
     end
 end
 
-local function bindESPPlayerEvents()
+bindESPPlayerEvents = function()
     disconnectESPConnections()
     trackESPConnection(Players.PlayerAdded:Connect(function(targetPlayer)
         if targetPlayer ~= player then
@@ -3375,13 +3391,23 @@ espToggle.Font = Enum.Font.GothamSemibold
 espToggle.Parent = characterContent
 Instance.new("UICorner", espToggle).CornerRadius = UDim.new(0, 7)
 espToggle.MouseButton1Click:Connect(function()
-    local enabled = not playerESPEnabled
-    setPlayerESPEnabled(enabled)
+    local requestedEnabled = not playerESPEnabled
+    local ok, err = pcall(setPlayerESPEnabled, requestedEnabled)
+    if not ok then
+        playerESPEnabled = false
+        espLoopGeneration = espLoopGeneration + 1
+        disconnectESPConnections()
+        for _, entry in pairs(espObjects) do
+            if entry.billboard then entry.billboard.Enabled = false end
+        end
+        warn("[dEnzCreator ESP] Failed to change ESP state: " .. tostring(err))
+    end
+    local enabled = ok and requestedEnabled
     espToggle.BackgroundColor3 = enabled and CHARACTER_ACCENT or toggleOffColor
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "ESP",
-            Text = enabled and "ESP enabled" or "ESP disabled",
+            Text = enabled and "ESP enabled" or (ok and "ESP disabled" or "ESP failed; see executor log"),
             Duration = 2
         })
     end)
@@ -3749,3 +3775,4 @@ gui.AncestryChanged:Connect(function(_, parent)
 end)
 print("[dEnzCreator STAGE 8 RAYCAST FLOOR] LocalChunkManager/Animate transition handling; Raycast detects map surface before Map/Chunks detach; roots restored when AutoFarm turns OFF; Grab/Eat animation 5x; Grab/post-Grab delays 0.02s/12.")
 print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + ESP loaded.")
+print("[dEnzCreator] V2 UI and MountEiger feature modules initialized.")
