@@ -3130,12 +3130,27 @@ end
 local panel = Instance.new("Frame")
 panel.Name = "ESPPlayerListPanel"
 panel.LayoutOrder = 8
-panel.Size = UDim2.new(1, 0, 0, 190)
+-- Floating panel stays inside the EXISTING dEnzCreator ScreenGui, not a second GUI.
+panel.Size = UDim2.fromOffset(240, 190)
+panel.AnchorPoint = Vector2.new(0, 0)
 panel.BackgroundColor3 = Color3.fromRGB(18, 21, 36)
 panel.BackgroundTransparency = 0.08
 panel.BorderSizePixel = 0
 panel.Visible = false
-panel.Parent = frame
+panel.ZIndex = 20
+panel.Parent = gui
+-- Start beside the main dEnzV2 panel when possible; otherwise keep it on-screen.
+task.defer(function()
+    local camera = Workspace.CurrentCamera
+    local viewport = camera and camera.ViewportSize or Vector2.new(360, 640)
+    local mainPos, mainSize = frame.AbsolutePosition, frame.AbsoluteSize
+    local startX = mainPos.X + mainSize.X + 8
+    if startX + 240 > viewport.X - 8 then
+        startX = math.max(8, viewport.X - 248)
+    end
+    local startY = math.clamp(mainPos.Y, 8, math.max(8, viewport.Y - 198))
+    panel.Position = UDim2.fromOffset(startX, startY)
+end)
 Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 7)
 local outline = Instance.new("UIStroke", panel)
 outline.Color = Color3.fromRGB(83, 99, 160)
@@ -3150,6 +3165,8 @@ header.TextColor3 = Color3.fromRGB(245, 247, 255)
 header.Font = Enum.Font.GothamBold
 header.TextSize = 10
 header.TextXAlignment = Enum.TextXAlignment.Left
+header.Active = true
+header.ZIndex = 21
 header.Parent = panel
 
 local function makeButton(name, text, posY, color)
@@ -3164,6 +3181,7 @@ local function makeButton(name, text, posY, color)
     b.Font = Enum.Font.GothamSemibold
     b.TextSize = 9
     b.AutoButtonColor = true
+    b.ZIndex = 21
     b.Parent = panel
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
     return b
@@ -3179,6 +3197,7 @@ listTitle.TextColor3 = Color3.fromRGB(185, 194, 225)
 listTitle.Font = Enum.Font.GothamBold
 listTitle.TextSize = 8
 listTitle.TextXAlignment = Enum.TextXAlignment.Left
+listTitle.ZIndex = 21
 listTitle.Parent = panel
 
 local list = Instance.new("ScrollingFrame")
@@ -3189,6 +3208,7 @@ list.BackgroundColor3 = Color3.fromRGB(20, 24, 43)
 list.BackgroundTransparency = 0.1
 list.BorderSizePixel = 0
 list.ScrollBarThickness = 2
+list.ZIndex = 21
 list.CanvasSize = UDim2.new(0, 0, 0, 0)
 list.Parent = panel
 Instance.new("UICorner", list).CornerRadius = UDim.new(0, 5)
@@ -3212,7 +3232,40 @@ status.TextColor3 = Color3.fromRGB(170, 180, 210)
 status.Font = Enum.Font.Gotham
 status.TextSize = 8
 status.TextXAlignment = Enum.TextXAlignment.Left
+status.Active = true
+status.ZIndex = 21
 status.Parent = panel
+
+-- Both the header and footer/status strip are drag handles (mouse + touch).
+local draggingESPPanel = false
+local dragStartPosition = nil
+local panelStartPosition = nil
+local function beginESPPanelDrag(input)
+    if input.UserInputType ~= Enum.UserInputType.MouseButton1
+        and input.UserInputType ~= Enum.UserInputType.Touch then return end
+    draggingESPPanel = true
+    dragStartPosition = input.Position
+    panelStartPosition = panel.Position
+end
+local function endESPPanelDrag(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        draggingESPPanel = false
+    end
+end
+trackESPConnection(header.InputBegan:Connect(beginESPPanelDrag))
+trackESPConnection(status.InputBegan:Connect(beginESPPanelDrag))
+trackESPConnection(UserInputService.InputChanged:Connect(function(input)
+    if not draggingESPPanel then return end
+    if input.UserInputType ~= Enum.UserInputType.MouseMovement
+        and input.UserInputType ~= Enum.UserInputType.Touch then return end
+    local delta = input.Position - dragStartPosition
+    panel.Position = UDim2.new(
+        panelStartPosition.X.Scale, panelStartPosition.X.Offset + delta.X,
+        panelStartPosition.Y.Scale, panelStartPosition.Y.Offset + delta.Y
+    )
+end))
+trackESPConnection(UserInputService.InputEnded:Connect(endESPPanelDrag))
 
 trackESPConnection(listLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
     list.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y + 10)
@@ -3509,6 +3562,7 @@ local function refreshPlayerList()
             item.Font = Enum.Font.Gotham
             item.TextSize = 10
             item.TextTruncate = Enum.TextTruncate.AtEnd
+            item.ZIndex = 22
             item.LayoutOrder = index
             item.Parent = list
             Instance.new("UICorner", item).CornerRadius = UDim.new(0, 5)
@@ -3544,6 +3598,7 @@ refreshPlayerList()
 
 
 return function()
+    draggingESPPanel = false
     pcall(setPlayerESPEnabled, false)
     for index = #espConnections, 1, -1 do
         local connection = espConnections[index]
