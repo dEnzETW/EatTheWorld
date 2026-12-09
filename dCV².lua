@@ -2994,6 +2994,91 @@ emotesToggle.Activated:Connect(function()
     end
 end)
 
+
+-- ===== MountEiger GELUT Wall Clip core (integrated) =====
+-- Preserve every part's original CanCollide value and restore it on OFF.
+-- The worker stays alive across respawns; old-character parts are restored.
+local wallClipEnabled = false
+local wallClipConnection = nil
+local wallClipOriginal = setmetatable({}, {__mode = "k"})
+local wallClipCharacterConnection = nil
+
+local function restoreWallClipParts()
+    for part, originalValue in pairs(wallClipOriginal) do
+        if part and part.Parent then
+            pcall(function()
+                part.CanCollide = originalValue
+            end)
+        end
+        wallClipOriginal[part] = nil
+    end
+end
+
+local function setWallClipEnabled(enabled)
+    wallClipEnabled = enabled == true
+
+    if wallClipConnection then
+        pcall(function() wallClipConnection:Disconnect() end)
+        wallClipConnection = nil
+    end
+
+    if not wallClipEnabled then
+        restoreWallClipParts()
+        return
+    end
+
+    wallClipConnection = RunService.Stepped:Connect(function()
+        if not running or not gui or not gui.Parent or not wallClipEnabled then
+            return
+        end
+
+        local currentCharacter = player.Character
+        if not currentCharacter then return end
+
+        for _, part in ipairs(currentCharacter:GetDescendants()) do
+            if part:IsA("BasePart") then
+                if wallClipOriginal[part] == nil then
+                    wallClipOriginal[part] = part.CanCollide
+                end
+                if part.CanCollide then
+                    part.CanCollide = false
+                end
+            end
+        end
+    end)
+end
+
+-- Match MountEiger respawn behavior: restore old parts; worker applies to new character.
+wallClipCharacterConnection = player.CharacterAdded:Connect(function()
+    restoreWallClipParts()
+end)
+
+
+local wallClipToggle = Instance.new("TextButton")
+wallClipToggle.Name = "WallClipToggle"
+wallClipToggle.LayoutOrder = 2
+wallClipToggle.Size = UDim2.new(0.5, -2, 0, 25)
+wallClipToggle.BackgroundColor3 = toggleOffColor
+wallClipToggle.BorderSizePixel = 0
+wallClipToggle.Text = "WallClip"
+wallClipToggle.TextColor3 = Color3.new(1, 1, 1)
+wallClipToggle.TextSize = 10
+wallClipToggle.Font = Enum.Font.GothamSemibold
+wallClipToggle.Parent = characterContent
+Instance.new("UICorner", wallClipToggle).CornerRadius = UDim.new(0, 7)
+wallClipToggle.Activated:Connect(function()
+    local enabled = not wallClipEnabled
+    setWallClipEnabled(enabled)
+    wallClipToggle.BackgroundColor3 = enabled and CHARACTER_ACCENT or toggleOffColor
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "WallClip",
+            Text = enabled and "WallClip enabled" or "WallClip disabled",
+            Duration = 2
+        })
+    end)
+end)
+
 local safetyGuardEnabled = false
 local safetyGuardMissingSince = nil
 local SAFETY_GUARD_TIMEOUT = 8
@@ -3325,6 +3410,12 @@ gui.AncestryChanged:Connect(function(_, parent)
         lootCoinsCandyEnabled = false
         emotesEnabled = false
         pcall(disconnectActionPack)
+        pcall(setWallClipEnabled, false)
+        if wallClipCharacterConnection then
+            wallClipCharacterConnection:Disconnect()
+            wallClipCharacterConnection = nil
+        end
+        restoreWallClipParts()
         stopModeGlitchEngine()
         if modeGlitchCharacterConnection then
             modeGlitchCharacterConnection:Disconnect()
@@ -3346,4 +3437,4 @@ gui.AncestryChanged:Connect(function(_, parent)
     end
 end)
 print("[dEnzCreator STAGE 8 RAYCAST FLOOR] LocalChunkManager/Animate transition handling; Raycast detects map surface before Map/Chunks detach; roots restored when AutoFarm turns OFF; Grab/Eat animation 5x; Grab/post-Grab delays 0.02s/12.")
-print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, and Character > Emotes loaded.")
+print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip loaded.")
