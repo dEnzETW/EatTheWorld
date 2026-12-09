@@ -3085,7 +3085,349 @@ wallClipToggle.MouseButton1Click:Connect(function()
     end)
 end)
 
--- ESP module temporarily isolated for startup diagnosis.
+(function(localPlayer, Players, isRunning, characterContent, CHARACTER_ACCENT, toggleOffColor)
+-- ===== MountEiger Player Stats ESP V2.2 (integrated) =====
+-- Isolated installer: keeps ESP locals out of the main panel chunk.
+-- Original card layout and upgrade-value formulas are retained.
+-- ESP polling only runs while ON; generation token prevents duplicate loops.
+local playerESPEnabled = false
+local espObjects = {}
+local espConnections = {}
+local ESP_UPDATE_INTERVAL = 1.5
+local espLoopGeneration = 0
+
+local function readUpgradeLevel(targetPlayer, upgradeName)
+    local upgrades = targetPlayer:FindFirstChild("Upgrades")
+    if not upgrades then return nil end
+    local upgrade = upgrades:FindFirstChild(upgradeName)
+    if not upgrade then return nil end
+    local ok, value = pcall(function() return upgrade.Value end)
+    if ok and typeof(value) == "number" then return value end
+    return nil
+end
+
+local function formatESPNumber(value)
+    if value == nil then return "N/A" end
+    if math.abs(value - math.floor(value)) < 0.000001 then
+        local raw = tostring(math.floor(value))
+        local formatted = raw:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+        return formatted:gsub("^,", "")
+    end
+    return string.format("%.1f", value):gsub("%.0$", "")
+end
+
+local function getEffectiveESPValue(upgradeName, level)
+    if level == nil then return nil end
+    if upgradeName == "MaxSize" then
+        return math.floor(((level + 0.5) ^ 2 - 0.25) / 2 * 100)
+    elseif upgradeName == "Multiplier" then
+        return math.floor(level)
+    elseif upgradeName == "Speed" then
+        return math.floor(level * 2 + 10)
+    elseif upgradeName == "EatSpeed" then
+        return math.floor((1 + (level - 1) * 0.2) * 10) / 10
+    end
+    return nil
+end
+
+local function espStatText(targetPlayer, upgradeName)
+    local level = readUpgradeLevel(targetPlayer, upgradeName)
+    if level == nil then return upgradeName .. ": N/A" end
+    local effective = getEffectiveESPValue(upgradeName, level)
+    if effective == nil then return upgradeName .. ": " .. formatESPNumber(level) end
+    return upgradeName .. ": " .. formatESPNumber(effective)
+        .. "  (Lv. " .. formatESPNumber(level) .. ")"
+end
+
+local function removePlayerStatsESP(targetPlayer)
+    local entry = espObjects[targetPlayer]
+    if entry then
+        if entry.billboard then pcall(function() entry.billboard:Destroy() end) end
+        espObjects[targetPlayer] = nil
+    end
+end
+
+local function createPlayerStatsESP(targetPlayer)
+    if targetPlayer == localPlayer then return end
+    local character = targetPlayer.Character
+    if not character then return end
+    local adornee = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
+    if not adornee then return end
+
+    removePlayerStatsESP(targetPlayer)
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "dEnzCreator_PlayerESP_V22"
+    billboard.Adornee = adornee
+    billboard.AlwaysOnTop = true
+    billboard.LightInfluence = 0
+    billboard.Size = UDim2.fromOffset(160, 65)
+    billboard.StudsOffset = Vector3.new(0, 3.3, 0)
+    billboard.MaxDistance = 10000
+    billboard.Enabled = playerESPEnabled
+    billboard.Parent = character
+
+    local background = Instance.new("Frame")
+    background.Name = "Card"
+    background.Size = UDim2.fromScale(1, 1)
+    background.BackgroundColor3 = Color3.fromRGB(7, 10, 27)
+    background.BackgroundTransparency = 0.32
+    background.BorderSizePixel = 0
+    background.Parent = billboard
+    Instance.new("UICorner", background).CornerRadius = UDim.new(0, 9)
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(83, 99, 226)
+    stroke.Thickness = 1
+    stroke.Transparency = 0.12
+    stroke.Parent = background
+
+    local avatar = Instance.new("ImageLabel")
+    avatar.Name = "Avatar"
+    avatar.Size = UDim2.fromOffset(47, 47)
+    avatar.Position = UDim2.fromOffset(3, 9)
+    avatar.BackgroundColor3 = Color3.fromRGB(17, 22, 48)
+    avatar.BackgroundTransparency = 0
+    avatar.BorderSizePixel = 0
+    avatar.ScaleType = Enum.ScaleType.Crop
+    avatar.Parent = background
+    Instance.new("UICorner", avatar).CornerRadius = UDim.new(1, 0)
+    local avatarStroke = Instance.new("UIStroke")
+    avatarStroke.Color = Color3.fromRGB(83, 99, 226)
+    avatarStroke.Thickness = 1
+    avatarStroke.Parent = avatar
+
+    task.spawn(function()
+        local ok, imageUrl = pcall(function()
+            return Players:GetUserThumbnailAsync(targetPlayer.UserId,
+                Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+        end)
+        if ok and avatar.Parent then avatar.Image = imageUrl end
+    end)
+
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.Name = "PlayerName"
+    nameLabel.Size = UDim2.new(1, -56, 0, 14)
+    nameLabel.Position = UDim2.fromOffset(51, 2)
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.TextColor3 = Color3.fromRGB(245, 247, 255)
+    nameLabel.Font = Enum.Font.GothamBold
+    nameLabel.TextSize = 12
+    nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    nameLabel.Parent = background
+
+    local usernameLabel = Instance.new("TextLabel")
+    usernameLabel.Name = "Username"
+    usernameLabel.Size = UDim2.new(1, -56, 0, 13)
+    usernameLabel.Position = UDim2.fromOffset(51, 15)
+    usernameLabel.BackgroundTransparency = 1
+    usernameLabel.TextColor3 = Color3.fromRGB(190, 197, 220)
+    usernameLabel.Font = Enum.Font.Gotham
+    usernameLabel.TextSize = 11
+    usernameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    usernameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    usernameLabel.Parent = background
+
+    local stats = Instance.new("TextLabel")
+    stats.Name = "Stats"
+    stats.Size = UDim2.new(1, -53, 0, 37)
+    stats.Position = UDim2.fromOffset(51, 27)
+    stats.BackgroundTransparency = 1
+    stats.TextColor3 = Color3.fromRGB(245, 247, 255)
+    stats.TextStrokeTransparency = 0.85
+    stats.Font = Enum.Font.Gotham
+    stats.TextSize = 9
+    stats.TextXAlignment = Enum.TextXAlignment.Left
+    stats.TextYAlignment = Enum.TextYAlignment.Top
+    stats.TextWrapped = false
+    stats.Parent = background
+
+    espObjects[targetPlayer] = {
+        billboard = billboard,
+        nameLabel = nameLabel,
+        usernameLabel = usernameLabel,
+        statsLabel = stats,
+        character = character
+    }
+end
+
+local function updatePlayerStatsESP(targetPlayer)
+    if targetPlayer == localPlayer then return end
+    local character = targetPlayer.Character
+    if not character then
+        removePlayerStatsESP(targetPlayer)
+        return
+    end
+    local entry = espObjects[targetPlayer]
+    if not entry or entry.character ~= character or not entry.billboard or not entry.billboard.Parent then
+        createPlayerStatsESP(targetPlayer)
+        entry = espObjects[targetPlayer]
+    end
+    if not entry then return end
+
+    entry.nameLabel.Text = targetPlayer.DisplayName
+    entry.usernameLabel.Text = "@" .. targetPlayer.Name
+    entry.statsLabel.Text = table.concat({
+        espStatText(targetPlayer, "MaxSize"),
+        espStatText(targetPlayer, "Multiplier"),
+        espStatText(targetPlayer, "Speed"),
+        espStatText(targetPlayer, "EatSpeed")
+    }, "\n")
+    entry.billboard.Enabled = playerESPEnabled
+end
+
+local function startPlayerESPUpdateLoop()
+    espLoopGeneration = espLoopGeneration + 1
+    local thisGeneration = espLoopGeneration
+    task.spawn(function()
+        while playerESPEnabled and thisGeneration == espLoopGeneration and isRunning() do
+            for _, targetPlayer in ipairs(Players:GetPlayers()) do
+                if not playerESPEnabled or thisGeneration ~= espLoopGeneration or not isRunning() then
+                    break
+                end
+                updatePlayerStatsESP(targetPlayer)
+            end
+            if playerESPEnabled and thisGeneration == espLoopGeneration and isRunning() then
+                task.wait(ESP_UPDATE_INTERVAL)
+            end
+        end
+    end)
+end
+
+-- Forward declaration: setPlayerESPEnabled must capture this local function,
+-- not resolve bindESPPlayerEvents as a global.
+local bindESPPlayerEvents
+local disconnectESPConnections
+
+local function setPlayerESPEnabled(enabled)
+    local nextEnabled = enabled == true
+    if playerESPEnabled == nextEnabled then return end
+    playerESPEnabled = nextEnabled
+    if playerESPEnabled then
+        if not bindESPPlayerEvents then
+            playerESPEnabled = false
+            error("ESP localPlayer-event binder is not initialized")
+        end
+        bindESPPlayerEvents()
+        for _, targetPlayer in ipairs(Players:GetPlayers()) do
+            updatePlayerStatsESP(targetPlayer)
+        end
+        startPlayerESPUpdateLoop()
+    else
+        espLoopGeneration = espLoopGeneration + 1
+        disconnectESPConnections()
+        for _, entry in pairs(espObjects) do
+            if entry.billboard then entry.billboard.Enabled = false end
+        end
+    end
+end
+
+local function trackESPConnection(connection)
+    if connection then
+        espConnections[#espConnections + 1] = connection
+    end
+    return connection
+end
+
+disconnectESPConnections = function()
+    for index = #espConnections, 1, -1 do
+        local connection = espConnections[index]
+        if connection then
+            pcall(function() connection:Disconnect() end)
+        end
+        espConnections[index] = nil
+    end
+end
+
+bindESPPlayerEvents = function()
+    disconnectESPConnections()
+    trackESPConnection(Players.PlayerAdded:Connect(function(targetPlayer)
+        if targetPlayer ~= localPlayer then
+            trackESPConnection(targetPlayer.CharacterAdded:Connect(function()
+                task.wait(0.5)
+                if playerESPEnabled and isRunning() then
+                    updatePlayerStatsESP(targetPlayer)
+                end
+            end))
+            if playerESPEnabled and isRunning() then
+                updatePlayerStatsESP(targetPlayer)
+            end
+        end
+    end))
+    trackESPConnection(Players.PlayerRemoving:Connect(function(targetPlayer)
+        removePlayerStatsESP(targetPlayer)
+    end))
+    for _, targetPlayer in ipairs(Players:GetPlayers()) do
+        if targetPlayer ~= localPlayer then
+            trackESPConnection(targetPlayer.CharacterAdded:Connect(function()
+                task.wait(0.5)
+                if playerESPEnabled and isRunning() then
+                    updatePlayerStatsESP(targetPlayer)
+                end
+            end))
+        end
+    end
+end
+
+local function cleanupPlayerStatsESP()
+    playerESPEnabled = false
+    espLoopGeneration = espLoopGeneration + 1
+    disconnectESPConnections()
+    for targetPlayer in pairs(espObjects) do
+        removePlayerStatsESP(targetPlayer)
+    end
+end
+
+-- ESP occupies the third slot in the compact two-column CHARACTER grid.
+local espToggle = Instance.new("TextButton")
+espToggle.Name = "ESPToggle"
+espToggle.LayoutOrder = 3
+espToggle.Size = UDim2.new(0.5, -2, 0, 25)
+espToggle.BackgroundColor3 = toggleOffColor
+espToggle.BorderSizePixel = 0
+espToggle.Text = "ESP"
+espToggle.TextColor3 = Color3.new(1, 1, 1)
+espToggle.TextSize = 10
+espToggle.Font = Enum.Font.GothamSemibold
+espToggle.Parent = characterContent
+Instance.new("UICorner", espToggle).CornerRadius = UDim.new(0, 7)
+espToggle.MouseButton1Click:Connect(function()
+    local requestedEnabled = not playerESPEnabled
+    local ok, err = pcall(setPlayerESPEnabled, requestedEnabled)
+    if not ok then
+        playerESPEnabled = false
+        espLoopGeneration = espLoopGeneration + 1
+        disconnectESPConnections()
+        for _, entry in pairs(espObjects) do
+            if entry.billboard then entry.billboard.Enabled = false end
+        end
+        warn("[dEnzCreator ESP] Failed to change ESP state: " .. tostring(err))
+    end
+    local enabled = ok and requestedEnabled
+    espToggle.BackgroundColor3 = enabled and CHARACTER_ACCENT or toggleOffColor
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "ESP",
+            Text = enabled and "ESP enabled" or (ok and "ESP disabled" or "ESP failed; see executor log"),
+            Duration = 2
+        })
+    end)
+end)
+
+
+-- Explicit empty fourth cell keeps the Character grid balanced at 2x2.
+local characterEmptySlot = Instance.new("Frame")
+characterEmptySlot.Name = "CharacterEmptySlot"
+characterEmptySlot.LayoutOrder = 4
+characterEmptySlot.Size = UDim2.new(0.5, -2, 0, 25)
+characterEmptySlot.BackgroundTransparency = 1
+characterEmptySlot.BorderSizePixel = 0
+characterEmptySlot.Active = false
+characterEmptySlot.Parent = characterContent
+
+end)(player, Players, function() return running end,
+    characterContent, CHARACTER_ACCENT, toggleOffColor)
 
 local safetyGuardEnabled = false
 local safetyGuardMissingSince = nil
