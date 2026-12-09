@@ -2852,7 +2852,7 @@ gui.Parent = player:WaitForChild("PlayerGui")
 print("[dEnzCreator] Main ScreenGui parented to PlayerGui.")
 local frame = Instance.new("Frame")
 frame.Name = "Main"
-frame.Size = UDim2.fromOffset(150, 0)
+frame.Size = UDim2.fromOffset(140, 0)
 frame.AutomaticSize = Enum.AutomaticSize.Y
 frame.Position = UDim2.new(0, 12, 0.42, 0)
 frame.BackgroundColor3 = Color3.fromRGB(20, 22, 38)
@@ -3028,117 +3028,6 @@ characterLayout.CellPadding = UDim2.fromOffset(4, 4)
 characterLayout.FillDirectionMaxCells = 2
 characterLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 characterLayout.VerticalAlignment = Enum.VerticalAlignment.Top
-
--- Defense folder: Anti Fall is integrated independently from Character and Hide Maps.
-local Defense = { enabled = false, connection = nil, characterConnection = nil, expanded = false }
-do
-    local DEFENSE_ACCENT = Color3.fromRGB(170, 72, 72)
-    local defenseFolderHeader, defenseFolderButton = makeAccordionHeader("Defense", 8, "Defense", false)
-    defenseFolderHeader.BackgroundColor3 = DEFENSE_ACCENT
-    defenseFolderButton.BackgroundColor3 = DEFENSE_ACCENT
-
-    local defenseContent = Instance.new("Frame")
-    defenseContent.Name = "DefenseContent"
-    defenseContent.LayoutOrder = 9
-    defenseContent.Size = UDim2.new(1, 0, 0, 0)
-    defenseContent.AutomaticSize = Enum.AutomaticSize.Y
-    defenseContent.BackgroundTransparency = 1
-    defenseContent.Visible = false
-    defenseContent.Parent = frame
-
-    local defenseLayout = Instance.new("UIGridLayout", defenseContent)
-    defenseLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    defenseLayout.CellSize = UDim2.new(0.5, -2, 0, 25)
-    defenseLayout.CellPadding = UDim2.fromOffset(4, 4)
-    defenseLayout.FillDirectionMaxCells = 2
-    defenseLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-    defenseLayout.VerticalAlignment = Enum.VerticalAlignment.Top
-
-    local antiFallToggle = Instance.new("TextButton")
-    antiFallToggle.Name = "AntiFallToggle"
-    antiFallToggle.LayoutOrder = 1
-    antiFallToggle.Size = UDim2.new(0.5, -2, 0, 25)
-    antiFallToggle.BackgroundColor3 = toggleOffColor
-    antiFallToggle.BorderSizePixel = 0
-    antiFallToggle.Text = "Anti Fall"
-    antiFallToggle.TextColor3 = Color3.new(1, 1, 1)
-    antiFallToggle.TextSize = 10
-    antiFallToggle.Font = Enum.Font.GothamSemibold
-    antiFallToggle.Parent = defenseContent
-    Instance.new("UICorner", antiFallToggle).CornerRadius = UDim.new(0, 7)
-
-    local function getRespawnPosition()
-        local baseplate = Workspace:FindFirstChild("Baseplate")
-        if baseplate then
-            return baseplate.Position + Vector3.new(0, 40, 0), baseplate.Position.Y
-        end
-        return Vector3.new(0, 40, 0), 0
-    end
-
-    local function stopAntiFall()
-        if Defense.connection then
-            pcall(function() Defense.connection:Disconnect() end)
-            Defense.connection = nil
-        end
-    end
-
-    local function startAntiFall(character)
-        stopAntiFall()
-        Defense.connection = RunService.Heartbeat:Connect(function()
-            if not Defense.enabled then return end
-            if not character or not character.Parent then return end
-            local root = character:FindFirstChild("HumanoidRootPart")
-            local humanoid = character:FindFirstChildOfClass("Humanoid")
-            if not root or not humanoid or humanoid.Health <= 0 then return end
-            local respawnPos, baseY = getRespawnPosition()
-            if root.Position.Y < baseY then
-                root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
-                root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
-                character:PivotTo(CFrame.new(respawnPos))
-            end
-        end)
-    end
-
-    function Defense.setEnabled(enabled)
-        Defense.enabled = enabled == true
-        if not Defense.enabled then
-            stopAntiFall()
-        else
-            local character = player.Character
-            if character and character.Parent then
-                startAntiFall(character)
-            end
-        end
-        antiFallToggle.BackgroundColor3 = Defense.enabled and DEFENSE_ACCENT or toggleOffColor
-        pcall(function()
-            game:GetService("StarterGui"):SetCore("SendNotification", {
-                Title = "Anti Fall",
-                Text = Defense.enabled and "Anti Fall enabled" or "Anti Fall disabled",
-                Duration = 2
-            })
-        end)
-    end
-
-    antiFallToggle.Activated:Connect(function()
-        Defense.setEnabled(not Defense.enabled)
-    end)
-
-    Defense.characterConnection = player.CharacterAdded:Connect(function(newCharacter)
-        task.wait(0.5)
-        if Defense.enabled and newCharacter and newCharacter.Parent then
-            startAntiFall(newCharacter)
-        end
-    end)
-
-    defenseFolderButton.Activated:Connect(function()
-        Defense.expanded = not Defense.expanded
-        defenseContent.Visible = Defense.expanded
-        defenseFolderButton.Text = Defense.expanded and "-" or "+"
-    end)
-
-    Defense._header = defenseFolderHeader
-    Defense._content = defenseContent
-end
 
 local emotesEnabled = false
 local emotesToggle = Instance.new("TextButton")
@@ -4018,8 +3907,6 @@ minimize.Activated:Connect(function()
     characterFolderHeader.Visible = not minimized
     characterContent.Visible = not minimized and characterExpanded
     setESPPanelVisible(not minimized and characterExpanded)
-    Defense._header.Visible = not minimized
-    Defense._content.Visible = not minimized and Defense.expanded
     statusFolderHeader.Visible = not minimized
     statusContent.Visible = not minimized and statusExpanded
     minimize.Text = minimized and "+" or "-"
@@ -4037,11 +3924,6 @@ close.Activated:Connect(function()
     local playerScripts = player:FindFirstChild("PlayerScripts")
     local cubeVis = playerScripts and playerScripts:FindFirstChild("CubeVis")
     if cubeVis then cubeVis.Enabled = true end
-    Defense.setEnabled(false)
-    if Defense.characterConnection then
-        Defense.characterConnection:Disconnect()
-        Defense.characterConnection = nil
-    end
     setMountEigerHideMap(false)
     restoreWorldRoots()
     setHiddenMaps(false)
@@ -4116,92 +3998,27 @@ workspaceMapConnection = Workspace.ChildAdded:Connect(function(child)
         end
     end
 end)
--- Full-panel drag: every panel surface can drag; only accordion +/- buttons are excluded.
-do
-    local dragging = false
-    local dragStartInput = nil
-    local dragStartPosition = nil
-    local panelStartPosition = nil
-    local dragConnections = {}
-
-    local function isAccordionButton(object)
-        return object:IsA("TextButton")
-            and string.match(object.Name, "ExpandButton$") ~= nil
+local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
+frame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging, dragStart, startPos = true, input.Position, frame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
     end
-
-    local function isTouchingAccordionButton(position)
-        for _, object in ipairs(frame:GetDescendants()) do
-            if isAccordionButton(object) and object.Visible then
-                local absolutePosition = object.AbsolutePosition
-                local absoluteSize = object.AbsoluteSize
-                if position.X >= absolutePosition.X
-                    and position.X <= absolutePosition.X + absoluteSize.X
-                    and position.Y >= absolutePosition.Y
-                    and position.Y <= absolutePosition.Y + absoluteSize.Y then
-                    return true
-                end
-            end
-        end
-        return false
+end)
+frame.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
     end
-
-    local function beginDrag(input, source)
-        if isAccordionButton(source) or isTouchingAccordionButton(input.Position) then return end
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1
-            and input.UserInputType ~= Enum.UserInputType.Touch then return end
-        if dragging then return end
-        dragging = true
-        dragStartInput = input
-        dragStartPosition = input.Position
-        panelStartPosition = frame.Position
+end)
+local inputChangedConnection = UserInputService.InputChanged:Connect(function(input)
+    if dragging and input == dragInput then
+        local delta = input.Position - dragStart
+        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X,
+            startPos.Y.Scale, startPos.Y.Offset + delta.Y)
     end
-
-    local function bindDragSurface(object)
-        if object:IsA("GuiObject") and not isAccordionButton(object) then
-            table.insert(dragConnections, object.InputBegan:Connect(function(input)
-                beginDrag(input, object)
-            end))
-        end
-    end
-
-    bindDragSurface(frame)
-    for _, object in ipairs(frame:GetDescendants()) do
-        bindDragSurface(object)
-    end
-
-    local inputChangedConnection = UserInputService.InputChanged:Connect(function(input)
-        if not dragging then return end
-        local mouseMove = input.UserInputType == Enum.UserInputType.MouseMovement
-        local touchMove = input == dragStartInput
-        if not mouseMove and not touchMove then return end
-        local delta = input.Position - dragStartPosition
-        frame.Position = UDim2.new(
-            panelStartPosition.X.Scale, panelStartPosition.X.Offset + delta.X,
-            panelStartPosition.Y.Scale, panelStartPosition.Y.Offset + delta.Y
-        )
-    end)
-
-    local inputEndedConnection = UserInputService.InputEnded:Connect(function(input)
-        if dragging and (input == dragStartInput
-            or input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch) then
-            dragging = false
-            dragStartInput = nil
-        end
-    end)
-
-    gui.AncestryChanged:Connect(function(_, parent)
-        if parent == nil then
-            if inputChangedConnection then inputChangedConnection:Disconnect() end
-            if inputEndedConnection then inputEndedConnection:Disconnect() end
-            for index = #dragConnections, 1, -1 do
-                local connection = dragConnections[index]
-                if connection then pcall(function() connection:Disconnect() end) end
-                dragConnections[index] = nil
-            end
-        end
-    end)
-end
+end)
 local connection = RunService.Heartbeat:Connect(function()
     if not running then return end
     pcall(updateRuntimeMonitor)
@@ -4244,12 +4061,6 @@ gui.AncestryChanged:Connect(function(_, parent)
         if lootAddedConnection then lootAddedConnection:Disconnect(); lootAddedConnection = nil end
         if lootRemovingConnection then lootRemovingConnection:Disconnect(); lootRemovingConnection = nil end
         setCharacterTransition(false)
-        Defense.setEnabled(false)
-        if Defense.characterConnection then
-            Defense.characterConnection:Disconnect()
-            Defense.characterConnection = nil
-        end
-        setMountEigerHideMap(false)
         restoreWorldRoots()
         setHiddenMaps(false)
         removeFarmFloor()
@@ -4260,5 +4071,5 @@ gui.AncestryChanged:Connect(function(_, parent)
     end
 end)
 print("[dEnzCreator STAGE 8 RAYCAST FLOOR] LocalChunkManager/Animate transition handling; Raycast detects map surface before Map/Chunks detach; roots restored when AutoFarm turns OFF; Grab/Eat animation 5x; Grab/post-Grab delays 0.02s/12.")
-print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + Hide Maps + ESP; Defense > Anti Fall loaded.")
-print("[dEnzCreator] V2 UI, original Hide Maps baseline, and Defense Anti Fall initialized.")
+print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + MountEiger Hide Maps + ESP Player List loaded.")
+print("[dEnzCreator] V2 UI and MountEiger feature modules initialized.")
