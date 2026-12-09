@@ -3029,10 +3029,14 @@ characterLayout.FillDirectionMaxCells = 2
 characterLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 characterLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
--- Defense folder shell. Locals are scoped inside this block to avoid
--- increasing the main chunk's active local-register usage.
+-- Defense folder + Anti Fall integration. Keep the implementation scoped so
+-- it does not add a large set of locals to the main script chunk.
 do
+    local DEFENSE_ACCENT = Color3.fromRGB(132, 38, 58) -- maroon
     local defenseHeader, defenseButton = makeAccordionHeader("Defense", 8, "Defense", false)
+    defenseHeader.BackgroundColor3 = DEFENSE_ACCENT
+    defenseButton.BackgroundColor3 = DEFENSE_ACCENT
+
     local defenseContent = Instance.new("Frame")
     defenseContent.Name = "DefenseContent"
     defenseContent.LayoutOrder = 9
@@ -3057,6 +3061,93 @@ do
         defenseContent:SetAttribute("Expanded", defenseExpanded)
         defenseContent.Visible = defenseExpanded
         defenseButton.Text = defenseExpanded and "-" or "+"
+    end)
+
+    -- Anti Fall engine: based on the separately tested MountEiger logic.
+    local antiFallEnabled = false
+    local antiFallConnection = nil
+    local antiFallCharacterConnection = nil
+    local antiFallButton = Instance.new("TextButton")
+    antiFallButton.Name = "AntiFallToggle"
+    antiFallButton.LayoutOrder = 1
+    antiFallButton.Size = UDim2.new(0.5, -2, 0, 25)
+    antiFallButton.BackgroundColor3 = toggleOffColor
+    antiFallButton.BorderSizePixel = 0
+    antiFallButton.Text = "Anti Fall: OFF"
+    antiFallButton.TextColor3 = Color3.new(1, 1, 1)
+    antiFallButton.TextSize = 9
+    antiFallButton.Font = Enum.Font.GothamSemibold
+    antiFallButton.TextWrapped = true
+    antiFallButton.Parent = defenseContent
+    Instance.new("UICorner", antiFallButton).CornerRadius = UDim.new(0, 7)
+
+    local function stopAntiFall()
+        if antiFallConnection then
+            antiFallConnection:Disconnect()
+            antiFallConnection = nil
+        end
+    end
+
+    local function getAntiFallRespawnPosition()
+        local baseplate = Workspace:FindFirstChild("Baseplate")
+        if baseplate then
+            return baseplate.Position + Vector3.new(0, 40, 0), baseplate.Position.Y
+        end
+        return Vector3.new(0, 40, 0), 0
+    end
+
+    local function startAntiFall(character)
+        stopAntiFall()
+        if not character then return end
+        antiFallConnection = RunService.Heartbeat:Connect(function()
+            if not antiFallEnabled or not character or not character.Parent then return end
+            local root = character:FindFirstChild("HumanoidRootPart")
+            local humanoid = character:FindFirstChildOfClass("Humanoid")
+            if not root or not humanoid or humanoid.Health <= 0 then return end
+            local respawnPosition, baseY = getAntiFallRespawnPosition()
+            if root.Position.Y < baseY then
+                root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+                root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+                character:PivotTo(CFrame.new(respawnPosition))
+            end
+        end)
+    end
+
+    local function setAntiFallEnabled(enabled)
+        antiFallEnabled = enabled and true or false
+        if antiFallEnabled then
+            local character = player.Character
+            if character and character.Parent then
+                startAntiFall(character)
+            end
+            antiFallButton.Text = "Anti Fall: ON"
+            antiFallButton.BackgroundColor3 = DEFENSE_ACCENT
+        else
+            stopAntiFall()
+            antiFallButton.Text = "Anti Fall: OFF"
+            antiFallButton.BackgroundColor3 = toggleOffColor
+        end
+    end
+
+    antiFallButton.Activated:Connect(function()
+        setAntiFallEnabled(not antiFallEnabled)
+    end)
+
+    antiFallCharacterConnection = player.CharacterAdded:Connect(function(newCharacter)
+        task.wait(0.5)
+        if antiFallEnabled then
+            startAntiFall(newCharacter)
+        end
+    end)
+
+    -- Disconnect background listeners when the main dEnzCreator GUI is closed.
+    gui.Destroying:Connect(function()
+        antiFallEnabled = false
+        stopAntiFall()
+        if antiFallCharacterConnection then
+            antiFallCharacterConnection:Disconnect()
+            antiFallCharacterConnection = nil
+        end
     end)
 end
 
