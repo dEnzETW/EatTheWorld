@@ -6,7 +6,7 @@ local whitelistOK, whitelistResult = pcall(function()
     assert(type(source) == "string" and #source > 0,
         "Whitelist file kosong")
     local chunk, compileError = loadstring(source)
-    assert(chunk, compileError or "Whitelist compile gagal")
+    assert(chunk, compileError or "Whitelist compilation failed")
     return chunk()
 end)
 if not whitelistOK or whitelistResult ~= true then
@@ -14,7 +14,7 @@ if not whitelistOK or whitelistResult ~= true then
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "dEnzCreator",
-            Text = "Whitelist gagal atau akses ditolak.",
+            Text = "Whitelist failed or access denied.",
             Duration = 5
         })
     end)
@@ -899,23 +899,23 @@ end
 local function modeGlitchFire(remote, actionLabel, remoteName)
     remoteName = remoteName or actionLabel
     if not remote then
-        modeGlitchWarnOnce("missing_" .. remoteName, "Character.Events." .. remoteName .. " tidak ditemukan. Siklus ditahan; OFF lalu ON untuk mencoba lagi.")
+        modeGlitchWarnOnce("missing_" .. remoteName, "Character.Events." .. remoteName .. " was not found. Cycle paused; toggle OFF and ON to retry.")
         return false
     end
     if not remote:IsA("RemoteEvent") then
-        modeGlitchWarnOnce("type_" .. remoteName, remoteName .. " bukan RemoteEvent (" .. remote.ClassName .. "). Siklus ditahan; OFF lalu ON untuk mencoba lagi.")
+        modeGlitchWarnOnce("type_" .. remoteName, remoteName .. " is not a RemoteEvent (" .. remote.ClassName .. "). Cycle paused; toggle OFF and ON to retry.")
         return false
     end
     local ok, err = pcall(function()
         remote:FireServer()
     end)
     if not ok then
-        warn("[dEnzCreator Mode Glitch] " .. actionLabel .. " FireServer gagal: " .. tostring(err))
-        setGlitchStatus(actionLabel .. " gagal dikirim")
+        warn("[dEnzCreator Mode Glitch] " .. actionLabel .. " FireServer failed: " .. tostring(err))
+        setGlitchStatus(actionLabel .. " failed to send")
         return false
     end
-    print("[dEnzCreator Mode Glitch] " .. actionLabel .. " dikirim (pemanggilan lokal).")
-    setGlitchStatus(actionLabel .. " dikirim")
+    print("[dEnzCreator Mode Glitch] " .. actionLabel .. " sent (local invocation).")
+    setGlitchStatus(actionLabel .. " sent")
     return true
 end
 
@@ -1032,7 +1032,7 @@ local function modeGlitchClockwiseTeleport(character, humanoid, root, center)
         end
     end
 
-    setGlitchStatus("Teleport batal - tidak ditemukan lantai dalam lingkaran")
+    setGlitchStatus("Teleport cancelled - no floor found within the orbit radius")
     return false
 end
 
@@ -1042,7 +1042,7 @@ local function modeGlitchStep()
     local ok, err = pcall(function()
         local character, humanoid, grab, eat, throw = getModeGlitchParts()
         if not character then
-            modeGlitchWarnOnce("character", "Karakter/Events belum siap; menunggu.")
+            modeGlitchWarnOnce("character", "Character/Events are not ready; waiting.")
             return
         end
 
@@ -1076,7 +1076,7 @@ local function modeGlitchStep()
                 math.floor(MODE_GLITCH_TELEPORT_MAX_DELAY * 100)
             )
             modeGlitchNextTeleportAt = now + delayMs / 100
-            setGlitchStatus("Map baru: pusat orbit diperbarui; teleport dijadwalkan")
+            setGlitchStatus("New map: orbit center updated; teleport scheduled")
         end
         modeGlitchMapKey = currentMapKey
         modeGlitchMapRootRef = mapRoot
@@ -1134,7 +1134,7 @@ local function modeGlitchStep()
 
     if not ok then
         warn("[dEnzCreator Mode Glitch] Step error: " .. tostring(err))
-        setGlitchStatus("ERROR - periksa log")
+        setGlitchStatus("ERROR - check the log")
     end
 end
 
@@ -1177,7 +1177,7 @@ local function setModeGlitchEnabled(enabled)
     modeGlitchEnabled = enabled == true
     if modeGlitchEnabled then
         if CFG.Farm then
-            warn("[dEnzCreator Mode Glitch] Auto Farm sedang aktif; Glitch Mode menunggu Auto Farm OFF.")
+            warn("[dEnzCreator Mode Glitch] Auto Farm is active; Glitch Mode is waiting for Auto Farm to turn OFF.")
         end
         startModeGlitchEngine()
     else
@@ -2990,7 +2990,7 @@ emotesToggle.Activated:Connect(function()
                 warn("[dEnzCreator Emotes] Load failed: " .. tostring(err))
                 pcall(function()
                     game:GetService("StarterGui"):SetCore("SendNotification", {
-                        Title = "dEnzCreator Emotes", Text = "Gagal memuat Emotes. Periksa executor/log.", Duration = 5
+                        Title = "dEnzCreator Emotes", Text = "Failed to load Emotes. Check the executor/log.", Duration = 5
                     })
                 end)
             end
@@ -3131,7 +3131,11 @@ local panel = Instance.new("Frame")
 panel.Name = "ESPPlayerListPanel"
 panel.LayoutOrder = 8
 -- Floating panel stays inside the EXISTING dEnzCreator ScreenGui, not a second GUI.
-panel.Size = UDim2.fromOffset(240, 190)
+panel.Size = UDim2.new(0, frame.AbsoluteSize.X, 0, 190)
+-- Keep Player List exactly as wide as the main dEnzV2 panel.
+frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+    panel.Size = UDim2.new(0, frame.AbsoluteSize.X, 0, 190)
+end)
 panel.AnchorPoint = Vector2.new(0, 0)
 panel.BackgroundColor3 = Color3.fromRGB(18, 21, 36)
 panel.BackgroundTransparency = 0.08
@@ -3145,8 +3149,9 @@ task.defer(function()
     local viewport = camera and camera.ViewportSize or Vector2.new(360, 640)
     local mainPos, mainSize = frame.AbsolutePosition, frame.AbsoluteSize
     local startX = mainPos.X + mainSize.X + 8
-    if startX + 240 > viewport.X - 8 then
-        startX = math.max(8, viewport.X - 248)
+    local panelWidth = frame.AbsoluteSize.X
+    if startX + panelWidth > viewport.X - 8 then
+        startX = math.max(8, viewport.X - panelWidth - 8)
     end
     local startY = math.clamp(mainPos.Y, 8, math.max(8, viewport.Y - 198))
     panel.Position = UDim2.fromOffset(startX, startY)
@@ -3192,7 +3197,7 @@ local listTitle = Instance.new("TextLabel")
 listTitle.Size = UDim2.new(1, -12, 0, 16)
 listTitle.Position = UDim2.fromOffset(6, 53)
 listTitle.BackgroundTransparency = 1
-listTitle.Text = "PILIH SATU NAMA"
+listTitle.Text = "SELECT A PLAYER"
 listTitle.TextColor3 = Color3.fromRGB(185, 194, 225)
 listTitle.Font = Enum.Font.GothamBold
 listTitle.TextSize = 8
