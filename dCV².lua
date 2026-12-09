@@ -29,6 +29,49 @@ local VirtualUser = game:GetService("VirtualUser")
 local Workspace = game:GetService("Workspace")
 local player = Players.LocalPlayer
 if not player then return end
+
+-- Anti Fall core copied from MountEiger.lua (6).txt; only the player alias
+-- is adapted to the existing dEnzCreator V2 variable name.
+local antiFallEnabled = false
+local antiFallConnection = nil
+local function getRespawnPosition()
+    local baseplate = Workspace:FindFirstChild("Baseplate")
+    if baseplate then
+        return baseplate.Position + Vector3.new(0, 40, 0), baseplate.Position.Y
+    else
+        return Vector3.new(0, 40, 0), 0
+    end
+end
+local function startAntiFall(character)
+    if antiFallConnection and antiFallConnection.Connected then
+        antiFallConnection:Disconnect()
+    end
+    antiFallConnection = RunService.Heartbeat:Connect(function()
+        if not antiFallEnabled then return end
+        if not character or not character.Parent then return end
+        local root = character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+        if not root or not humanoid or humanoid.Health <= 0 then return end
+        local respawnPos, baseY = getRespawnPosition()
+        if root.Position.Y < baseY then
+            root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+            root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+            character:PivotTo(CFrame.new(respawnPos))
+        end
+    end)
+end
+local function stopAntiFall()
+    if antiFallConnection and antiFallConnection.Connected then
+        antiFallConnection:Disconnect()
+        antiFallConnection = nil
+    end
+end
+player.CharacterAdded:Connect(function(newCharacter)
+    task.wait(0.5)
+    if antiFallEnabled then
+        startAntiFall(newCharacter)
+    end
+end)
 local afkProtectionEnabled = false
 local afkProtectionConnection = player.Idled:Connect(function()
     if not afkProtectionEnabled then return end
@@ -2778,70 +2821,6 @@ local function setHiddenMaps(enabled)
         print("[dEnzCreator STAGE 7] Hidden Maps OFF. Original map/chunk visuals restored.")
     end
 end
-
-
--- ===== MountEiger Hide Maps (STEP 1 engine) =====
--- Detaches the Map/Chunks roots and creates the original grey replacement floor.
-local mountEigerMapHidden = false
-local mountEigerMapRoot = nil
-local mountEigerChunksRoot = nil
-local mountEigerBedrock = nil
-
-local function setMountEigerHideMap(enabled)
-    if enabled then
-        if CFG.Farm then
-            warn("[dEnzCreator Hide Maps] Turn Auto Farm OFF before using standalone Hide Maps.")
-            return false
-        end
-        if mountEigerMapHidden then return true end
-
-        mountEigerMapRoot = Workspace:FindFirstChild("Map")
-        mountEigerChunksRoot = Workspace:FindFirstChild("Chunks")
-
-        if mountEigerMapRoot then
-            mountEigerMapRoot.Parent = nil
-        end
-        if mountEigerChunksRoot then
-            mountEigerChunksRoot.Parent = nil
-        end
-
-        mountEigerBedrock = Instance.new("Part")
-        mountEigerBedrock.Name = "HiddenEnvironmentBedrock"
-        mountEigerBedrock.Anchored = true
-        mountEigerBedrock.Size = Vector3.new(8192, 2, 8192)
-        mountEigerBedrock.Position = Vector3.new(0, 0, 0)
-        mountEigerBedrock.BrickColor = BrickColor.new("grey")
-        mountEigerBedrock.Parent = Workspace
-
-        mountEigerMapHidden = true
-        print("[dEnzCreator Hide Maps] MountEiger environment hidden.")
-        return true
-    end
-
-    if mountEigerMapRoot then
-        pcall(function()
-            mountEigerMapRoot.Parent = Workspace
-        end)
-    end
-    if mountEigerChunksRoot then
-        pcall(function()
-            mountEigerChunksRoot.Parent = Workspace
-        end)
-    end
-    if mountEigerBedrock and mountEigerBedrock.Parent then
-        pcall(function()
-            mountEigerBedrock:Destroy()
-        end)
-    end
-
-    mountEigerMapRoot = nil
-    mountEigerChunksRoot = nil
-    mountEigerBedrock = nil
-    mountEigerMapHidden = false
-    print("[dEnzCreator Hide Maps] Environment restored.")
-    return true
-end
-
 local gui = Instance.new("ScreenGui")
 gui.Name = "dEnzCreator_ETW"
 gui.ResetOnSpawn = false
@@ -3029,32 +3008,53 @@ characterLayout.FillDirectionMaxCells = 2
 characterLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 characterLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
--- DEFENSE folder shell only: no feature logic is added in this stage.
-local DEFENSE_ACCENT = Color3.fromRGB(48, 66, 103) -- MountEiger Defense category color
+-- Defense folder: same accordion/grid dimensions as the existing categories.
 local defenseFolderHeader, defenseFolderButton = makeAccordionHeader("Defense", 8, "Defense", false)
+local DEFENSE_ACCENT = Color3.fromRGB(174, 72, 78)
 defenseFolderHeader.BackgroundColor3 = DEFENSE_ACCENT
 defenseFolderButton.BackgroundColor3 = DEFENSE_ACCENT
 local defenseContent = Instance.new("Frame")
 defenseContent.Name = "DefenseContent"
 defenseContent.LayoutOrder = 9
-defenseContent.Size = UDim2.new(1, 0, 0, 32)
-defenseContent.BackgroundColor3 = Color3.fromRGB(29, 35, 52)
-defenseContent.BackgroundTransparency = 0
-defenseContent.BorderSizePixel = 0
+defenseContent.Size = UDim2.new(1, 0, 0, 0)
+defenseContent.AutomaticSize = Enum.AutomaticSize.Y
+defenseContent.BackgroundTransparency = 1
 defenseContent.Visible = false
 defenseContent.Parent = frame
-Instance.new("UICorner", defenseContent).CornerRadius = UDim.new(0, 6)
-local defensePlaceholder = Instance.new("TextLabel")
-defensePlaceholder.Name = "DefensePlaceholder"
-defensePlaceholder.Size = UDim2.new(1, -12, 1, 0)
-defensePlaceholder.Position = UDim2.fromOffset(6, 0)
-defensePlaceholder.BackgroundTransparency = 1
-defensePlaceholder.Text = "Defense features will be added here"
-defensePlaceholder.TextColor3 = Color3.fromRGB(165, 172, 190)
-defensePlaceholder.TextSize = 9
-defensePlaceholder.Font = Enum.Font.Gotham
-defensePlaceholder.TextXAlignment = Enum.TextXAlignment.Left
-defensePlaceholder.Parent = defenseContent
+local defenseLayout = Instance.new("UIGridLayout", defenseContent)
+defenseLayout.SortOrder = Enum.SortOrder.LayoutOrder
+defenseLayout.CellSize = UDim2.new(0.5, -2, 0, 25)
+defenseLayout.CellPadding = UDim2.fromOffset(4, 4)
+defenseLayout.FillDirectionMaxCells = 2
+defenseLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+defenseLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+
+-- Anti Fall toggle: MountEiger's original enable/disable flow.
+local antiFallToggle = Instance.new("TextButton")
+antiFallToggle.Name = "AntiFallToggle"
+antiFallToggle.LayoutOrder = 1
+antiFallToggle.Size = UDim2.new(0.5, -2, 0, 25)
+antiFallToggle.BackgroundColor3 = toggleOffColor
+antiFallToggle.BorderSizePixel = 0
+antiFallToggle.Text = "Anti Fall"
+antiFallToggle.TextColor3 = Color3.new(1, 1, 1)
+antiFallToggle.TextSize = 10
+antiFallToggle.Font = Enum.Font.GothamSemibold
+antiFallToggle.Parent = defenseContent
+Instance.new("UICorner", antiFallToggle).CornerRadius = UDim.new(0, 7)
+antiFallToggle.Activated:Connect(function()
+    antiFallEnabled = not antiFallEnabled
+    antiFallToggle.BackgroundColor3 = antiFallEnabled and DEFENSE_ACCENT or toggleOffColor
+    if antiFallEnabled then
+        local char = player.Character
+        if char and char.Parent then
+            startAntiFall(char)
+        end
+    else
+        stopAntiFall()
+    end
+    print("[dEnzCreator Anti Fall]", antiFallEnabled and "ON" or "OFF")
+end)
 
 local emotesEnabled = false
 local emotesToggle = Instance.new("TextButton")
@@ -3189,23 +3189,6 @@ hideMapsPlaceholder.TextSize = 10
 hideMapsPlaceholder.Font = Enum.Font.GothamSemibold
 hideMapsPlaceholder.Parent = characterContent
 Instance.new("UICorner", hideMapsPlaceholder).CornerRadius = UDim.new(0, 7)
-hideMapsPlaceholder.Activated:Connect(function()
-    local enabled = not mountEigerMapHidden
-    local ok = setMountEigerHideMap(enabled)
-    if ok then
-        hideMapsPlaceholder.BackgroundColor3 = enabled and CHARACTER_ACCENT or toggleOffColor
-        pcall(function()
-            game:GetService("StarterGui"):SetCore("SendNotification", {
-                Title = "Hide Maps",
-                Text = enabled and "Environment hidden; replacement floor created."
-                    or "Environment restored.",
-                Duration = 2
-            })
-        end)
-    else
-        hideMapsPlaceholder.BackgroundColor3 = toggleOffColor
-    end
-end)
 
 local espToggle = Instance.new("TextButton")
 espToggle.Name = "ESPToggle"
@@ -3823,12 +3806,6 @@ local autoEatToggle = makeToggle("Auto Eat", 1, AUTO_ACCENT, CFG.AutoEat, functi
 end)
 
 autoFarmToggle = makeToggle("Auto Farm", 2, AUTO_ACCENT, CFG.Farm, function(on)
-    if on and mountEigerMapHidden then
-        setMountEigerHideMap(false)
-        if hideMapsPlaceholder then
-            hideMapsPlaceholder.BackgroundColor3 = toggleOffColor
-        end
-    end
     CFG.Farm = on
     -- Keep loot collection running if Auto Eat remains enabled.
     lootCoinsCandyEnabled = on or CFG.AutoEat or modeGlitchEnabled
@@ -3853,7 +3830,6 @@ autoFarmToggle = makeToggle("Auto Farm", 2, AUTO_ACCENT, CFG.Farm, function(on)
         pcall(farmStep)
     elseif not CFG.AutoEat then
         setCharacterTransition(false)
-        setMountEigerHideMap(false)
         restoreWorldRoots()
         setHiddenMaps(false)
         removeFarmFloor()
@@ -3905,21 +3881,21 @@ local glitchModeToggle = makeToggle("Glitch Mode", 4, AUTO_ACCENT, false, functi
 end)
 local controlsExpanded = false
 characterExpanded = false
-local defenseExpanded = false
 local statusExpanded = false
+local defenseExpanded = false
 minimized = false
+
+defenseFolderButton.Activated:Connect(function()
+    defenseExpanded = not defenseExpanded
+    defenseContent.Visible = defenseExpanded
+    defenseFolderButton.Text = defenseExpanded and "-" or "+"
+end)
 
 characterFolderButton.Activated:Connect(function()
     characterExpanded = not characterExpanded
     characterContent.Visible = characterExpanded
     setESPPanelVisible(characterExpanded and not minimized)
     characterFolderButton.Text = characterExpanded and "-" or "+"
-end)
-
-defenseFolderButton.Activated:Connect(function()
-    defenseExpanded = not defenseExpanded
-    defenseContent.Visible = defenseExpanded
-    defenseFolderButton.Text = defenseExpanded and "-" or "+"
 end)
 
 controlsFolderButton.Activated:Connect(function()
@@ -3940,9 +3916,9 @@ minimize.Activated:Connect(function()
     controlsContent.Visible = not minimized and controlsExpanded
     characterFolderHeader.Visible = not minimized
     characterContent.Visible = not minimized and characterExpanded
-    setESPPanelVisible(not minimized and characterExpanded)
     defenseFolderHeader.Visible = not minimized
     defenseContent.Visible = not minimized and defenseExpanded
+    setESPPanelVisible(not minimized and characterExpanded)
     statusFolderHeader.Visible = not minimized
     statusContent.Visible = not minimized and statusExpanded
     minimize.Text = minimized and "+" or "-"
@@ -3957,10 +3933,11 @@ close.Activated:Connect(function()
     pcall(disconnectActionPack)
     pcall(cleanupStandaloneESP)
     pcall(setWallClipEnabled, false)
+    antiFallEnabled = false
+    pcall(stopAntiFall)
     local playerScripts = player:FindFirstChild("PlayerScripts")
     local cubeVis = playerScripts and playerScripts:FindFirstChild("CubeVis")
     if cubeVis then cubeVis.Enabled = true end
-    setMountEigerHideMap(false)
     restoreWorldRoots()
     setHiddenMaps(false)
     removeFarmFloor()
@@ -4107,5 +4084,5 @@ gui.AncestryChanged:Connect(function(_, parent)
     end
 end)
 print("[dEnzCreator STAGE 8 RAYCAST FLOOR] LocalChunkManager/Animate transition handling; Raycast detects map surface before Map/Chunks detach; roots restored when AutoFarm turns OFF; Grab/Eat animation 5x; Grab/post-Grab delays 0.02s/12.")
-print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + MountEiger Hide Maps + ESP Player List loaded.")
+print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + Hide Maps placeholder + ESP Player List loaded.")
 print("[dEnzCreator] V2 UI and MountEiger feature modules initialized.")
