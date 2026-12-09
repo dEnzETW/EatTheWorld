@@ -3085,19 +3085,12 @@ wallClipToggle.MouseButton1Click:Connect(function()
     end)
 end)
 
-(function(localPlayer, Players, isRunning, characterContent, CHARACTER_ACCENT, toggleOffColor)
--- ===== MountEiger Player Stats ESP V2.2 (integrated) =====
--- Isolated installer: keeps ESP locals out of the main panel chunk.
--- Original card layout and upgrade-value formulas are retained.
--- ESP polling only runs while ON; generation token prevents duplicate loops.
+local LocalPlayer = player
 local playerESPEnabled = false
 local espObjects = {}
-local espConnections = {}
-local ESP_UPDATE_INTERVAL = 1.5
-local espLoopGeneration = 0
 
-local function readUpgradeLevel(targetPlayer, upgradeName)
-    local upgrades = targetPlayer:FindFirstChild("Upgrades")
+local function readUpgradeLevel(player, upgradeName)
+    local upgrades = player:FindFirstChild("Upgrades")
     if not upgrades then return nil end
     local upgrade = upgrades:FindFirstChild(upgradeName)
     if not upgrade then return nil end
@@ -3116,6 +3109,7 @@ local function formatESPNumber(value)
     return string.format("%.1f", value):gsub("%.0$", "")
 end
 
+-- Same effective-value formulas used by the standalone V2.2 module.
 local function getEffectiveESPValue(upgradeName, level)
     if level == nil then return nil end
     if upgradeName == "MaxSize" then
@@ -3130,8 +3124,8 @@ local function getEffectiveESPValue(upgradeName, level)
     return nil
 end
 
-local function espStatText(targetPlayer, upgradeName)
-    local level = readUpgradeLevel(targetPlayer, upgradeName)
+local function espStatText(player, upgradeName)
+    local level = readUpgradeLevel(player, upgradeName)
     if level == nil then return upgradeName .. ": N/A" end
     local effective = getEffectiveESPValue(upgradeName, level)
     if effective == nil then return upgradeName .. ": " .. formatESPNumber(level) end
@@ -3148,7 +3142,7 @@ local function removePlayerStatsESP(targetPlayer)
 end
 
 local function createPlayerStatsESP(targetPlayer)
-    if targetPlayer == localPlayer then return end
+    if targetPlayer == LocalPlayer then return end
     local character = targetPlayer.Character
     if not character then return end
     local adornee = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
@@ -3253,7 +3247,7 @@ local function createPlayerStatsESP(targetPlayer)
 end
 
 local function updatePlayerStatsESP(targetPlayer)
-    if targetPlayer == localPlayer then return end
+    if targetPlayer == LocalPlayer then return end
     local character = targetPlayer.Character
     if not character then
         removePlayerStatsESP(targetPlayer)
@@ -3277,109 +3271,70 @@ local function updatePlayerStatsESP(targetPlayer)
     entry.billboard.Enabled = playerESPEnabled
 end
 
+-- Safety Guard V2: ESP update loop runs only while the existing toggle is ON.
+-- A generation token prevents duplicate/stale loops after rapid toggle changes.
+local ESP_UPDATE_INTERVAL = 1.5
+local espLoopGeneration = 0
+
 local function startPlayerESPUpdateLoop()
     espLoopGeneration = espLoopGeneration + 1
     local thisGeneration = espLoopGeneration
+
     task.spawn(function()
-        while playerESPEnabled and thisGeneration == espLoopGeneration and isRunning() do
+        while playerESPEnabled and thisGeneration == espLoopGeneration do
             for _, targetPlayer in ipairs(Players:GetPlayers()) do
-                if not playerESPEnabled or thisGeneration ~= espLoopGeneration or not isRunning() then
+                if not playerESPEnabled or thisGeneration ~= espLoopGeneration then
                     break
                 end
                 updatePlayerStatsESP(targetPlayer)
             end
-            if playerESPEnabled and thisGeneration == espLoopGeneration and isRunning() then
+            if playerESPEnabled and thisGeneration == espLoopGeneration then
                 task.wait(ESP_UPDATE_INTERVAL)
             end
         end
     end)
 end
 
--- Forward declaration: setPlayerESPEnabled must capture this local function,
--- not resolve bindESPPlayerEvents as a global.
-local bindESPPlayerEvents
-local disconnectESPConnections
-
 local function setPlayerESPEnabled(enabled)
     local nextEnabled = enabled == true
     if playerESPEnabled == nextEnabled then return end
+
     playerESPEnabled = nextEnabled
     if playerESPEnabled then
-        if not bindESPPlayerEvents then
-            playerESPEnabled = false
-            error("ESP localPlayer-event binder is not initialized")
-        end
-        bindESPPlayerEvents()
         for _, targetPlayer in ipairs(Players:GetPlayers()) do
             updatePlayerStatsESP(targetPlayer)
         end
         startPlayerESPUpdateLoop()
     else
+        -- Invalidates the active loop immediately; it exits at its next check.
         espLoopGeneration = espLoopGeneration + 1
-        disconnectESPConnections()
         for _, entry in pairs(espObjects) do
             if entry.billboard then entry.billboard.Enabled = false end
         end
     end
 end
 
-local function trackESPConnection(connection)
-    if connection then
-        espConnections[#espConnections + 1] = connection
-    end
-    return connection
-end
-
-disconnectESPConnections = function()
-    for index = #espConnections, 1, -1 do
-        local connection = espConnections[index]
-        if connection then
-            pcall(function() connection:Disconnect() end)
-        end
-        espConnections[index] = nil
-    end
-end
-
-bindESPPlayerEvents = function()
-    disconnectESPConnections()
-    trackESPConnection(Players.PlayerAdded:Connect(function(targetPlayer)
-        if targetPlayer ~= localPlayer then
-            trackESPConnection(targetPlayer.CharacterAdded:Connect(function()
-                task.wait(0.5)
-                if playerESPEnabled and isRunning() then
-                    updatePlayerStatsESP(targetPlayer)
-                end
-            end))
-            if playerESPEnabled and isRunning() then
-                updatePlayerStatsESP(targetPlayer)
-            end
-        end
-    end))
-    trackESPConnection(Players.PlayerRemoving:Connect(function(targetPlayer)
-        removePlayerStatsESP(targetPlayer)
-    end))
-    for _, targetPlayer in ipairs(Players:GetPlayers()) do
-        if targetPlayer ~= localPlayer then
-            trackESPConnection(targetPlayer.CharacterAdded:Connect(function()
-                task.wait(0.5)
-                if playerESPEnabled and isRunning() then
-                    updatePlayerStatsESP(targetPlayer)
-                end
-            end))
-        end
+Players.PlayerAdded:Connect(function(targetPlayer)
+    targetPlayer.CharacterAdded:Connect(function()
+        task.wait(0.5)
+        if playerESPEnabled then updatePlayerStatsESP(targetPlayer) end
+    end)
+    if playerESPEnabled then updatePlayerStatsESP(targetPlayer) end
+end)
+Players.PlayerRemoving:Connect(removePlayerStatsESP)
+for _, targetPlayer in ipairs(Players:GetPlayers()) do
+    if targetPlayer ~= LocalPlayer then
+        targetPlayer.CharacterAdded:Connect(function()
+            task.wait(0.5)
+            if playerESPEnabled then updatePlayerStatsESP(targetPlayer) end
+        end)
     end
 end
 
-local function cleanupPlayerStatsESP()
-    playerESPEnabled = false
-    espLoopGeneration = espLoopGeneration + 1
-    disconnectESPConnections()
-    for targetPlayer in pairs(espObjects) do
-        removePlayerStatsESP(targetPlayer)
-    end
-end
+-- The ESP loop is started/stopped by setPlayerESPEnabled; no idle polling loop.
 
--- ESP occupies the third slot in the compact two-column CHARACTER grid.
+
+-- dEnzCreator V2 Character slot 3: ESP (MountEiger original engine)
 local espToggle = Instance.new("TextButton")
 espToggle.Name = "ESPToggle"
 espToggle.LayoutOrder = 3
@@ -3393,30 +3348,21 @@ espToggle.Font = Enum.Font.GothamSemibold
 espToggle.Parent = characterContent
 Instance.new("UICorner", espToggle).CornerRadius = UDim.new(0, 7)
 espToggle.MouseButton1Click:Connect(function()
-    local requestedEnabled = not playerESPEnabled
-    local ok, err = pcall(setPlayerESPEnabled, requestedEnabled)
+    local enabled = not playerESPEnabled
+    local ok, err = pcall(setPlayerESPEnabled, enabled)
     if not ok then
         playerESPEnabled = false
         espLoopGeneration = espLoopGeneration + 1
-        disconnectESPConnections()
         for _, entry in pairs(espObjects) do
             if entry.billboard then entry.billboard.Enabled = false end
         end
-        warn("[dEnzCreator ESP] Failed to change ESP state: " .. tostring(err))
+        warn("[dEnzCreator ESP] " .. tostring(err))
+        enabled = false
     end
-    local enabled = ok and requestedEnabled
     espToggle.BackgroundColor3 = enabled and CHARACTER_ACCENT or toggleOffColor
-    pcall(function()
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "ESP",
-            Text = enabled and "ESP enabled" or (ok and "ESP disabled" or "ESP failed; see executor log"),
-            Duration = 2
-        })
-    end)
 end)
 
-
--- Explicit empty fourth cell keeps the Character grid balanced at 2x2.
+-- Explicit empty fourth cell: preserves the Character 2x2 layout.
 local characterEmptySlot = Instance.new("Frame")
 characterEmptySlot.Name = "CharacterEmptySlot"
 characterEmptySlot.LayoutOrder = 4
@@ -3426,8 +3372,6 @@ characterEmptySlot.BorderSizePixel = 0
 characterEmptySlot.Active = false
 characterEmptySlot.Parent = characterContent
 
-end)(player, Players, function() return running end,
-    characterContent, CHARACTER_ACCENT, toggleOffColor)
 
 local safetyGuardEnabled = false
 local safetyGuardMissingSince = nil
