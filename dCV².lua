@@ -2778,6 +2778,70 @@ local function setHiddenMaps(enabled)
         print("[dEnzCreator STAGE 7] Hidden Maps OFF. Original map/chunk visuals restored.")
     end
 end
+
+
+-- ===== MountEiger Hide Maps (STEP 1 engine) =====
+-- Detaches the Map/Chunks roots and creates the original grey replacement floor.
+local mountEigerMapHidden = false
+local mountEigerMapRoot = nil
+local mountEigerChunksRoot = nil
+local mountEigerBedrock = nil
+
+local function setMountEigerHideMap(enabled)
+    if enabled then
+        if CFG.Farm then
+            warn("[dEnzCreator Hide Maps] Turn Auto Farm OFF before using standalone Hide Maps.")
+            return false
+        end
+        if mountEigerMapHidden then return true end
+
+        mountEigerMapRoot = Workspace:FindFirstChild("Map")
+        mountEigerChunksRoot = Workspace:FindFirstChild("Chunks")
+
+        if mountEigerMapRoot then
+            mountEigerMapRoot.Parent = nil
+        end
+        if mountEigerChunksRoot then
+            mountEigerChunksRoot.Parent = nil
+        end
+
+        mountEigerBedrock = Instance.new("Part")
+        mountEigerBedrock.Name = "HiddenEnvironmentBedrock"
+        mountEigerBedrock.Anchored = true
+        mountEigerBedrock.Size = Vector3.new(8192, 2, 8192)
+        mountEigerBedrock.Position = Vector3.new(0, 0, 0)
+        mountEigerBedrock.BrickColor = BrickColor.new("grey")
+        mountEigerBedrock.Parent = Workspace
+
+        mountEigerMapHidden = true
+        print("[dEnzCreator Hide Maps] MountEiger environment hidden.")
+        return true
+    end
+
+    if mountEigerMapRoot then
+        pcall(function()
+            mountEigerMapRoot.Parent = Workspace
+        end)
+    end
+    if mountEigerChunksRoot then
+        pcall(function()
+            mountEigerChunksRoot.Parent = Workspace
+        end)
+    end
+    if mountEigerBedrock and mountEigerBedrock.Parent then
+        pcall(function()
+            mountEigerBedrock:Destroy()
+        end)
+    end
+
+    mountEigerMapRoot = nil
+    mountEigerChunksRoot = nil
+    mountEigerBedrock = nil
+    mountEigerMapHidden = false
+    print("[dEnzCreator Hide Maps] Environment restored.")
+    return true
+end
+
 local gui = Instance.new("ScreenGui")
 gui.Name = "dEnzCreator_ETW"
 gui.ResetOnSpawn = false
@@ -3098,6 +3162,23 @@ hideMapsPlaceholder.TextSize = 10
 hideMapsPlaceholder.Font = Enum.Font.GothamSemibold
 hideMapsPlaceholder.Parent = characterContent
 Instance.new("UICorner", hideMapsPlaceholder).CornerRadius = UDim.new(0, 7)
+hideMapsPlaceholder.Activated:Connect(function()
+    local enabled = not mountEigerMapHidden
+    local ok = setMountEigerHideMap(enabled)
+    if ok then
+        hideMapsPlaceholder.BackgroundColor3 = enabled and CHARACTER_ACCENT or toggleOffColor
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification", {
+                Title = "Hide Maps",
+                Text = enabled and "Environment hidden; replacement floor created."
+                    or "Environment restored.",
+                Duration = 2
+            })
+        end)
+    else
+        hideMapsPlaceholder.BackgroundColor3 = toggleOffColor
+    end
+end)
 
 local espToggle = Instance.new("TextButton")
 espToggle.Name = "ESPToggle"
@@ -3715,6 +3796,12 @@ local autoEatToggle = makeToggle("Auto Eat", 1, AUTO_ACCENT, CFG.AutoEat, functi
 end)
 
 autoFarmToggle = makeToggle("Auto Farm", 2, AUTO_ACCENT, CFG.Farm, function(on)
+    if on and mountEigerMapHidden then
+        setMountEigerHideMap(false)
+        if hideMapsPlaceholder then
+            hideMapsPlaceholder.BackgroundColor3 = toggleOffColor
+        end
+    end
     CFG.Farm = on
     -- Keep loot collection running if Auto Eat remains enabled.
     lootCoinsCandyEnabled = on or CFG.AutoEat or modeGlitchEnabled
@@ -3739,6 +3826,7 @@ autoFarmToggle = makeToggle("Auto Farm", 2, AUTO_ACCENT, CFG.Farm, function(on)
         pcall(farmStep)
     elseif not CFG.AutoEat then
         setCharacterTransition(false)
+        setMountEigerHideMap(false)
         restoreWorldRoots()
         setHiddenMaps(false)
         removeFarmFloor()
@@ -3836,6 +3924,7 @@ close.Activated:Connect(function()
     local playerScripts = player:FindFirstChild("PlayerScripts")
     local cubeVis = playerScripts and playerScripts:FindFirstChild("CubeVis")
     if cubeVis then cubeVis.Enabled = true end
+    setMountEigerHideMap(false)
     restoreWorldRoots()
     setHiddenMaps(false)
     removeFarmFloor()
@@ -3982,5 +4071,5 @@ gui.AncestryChanged:Connect(function(_, parent)
     end
 end)
 print("[dEnzCreator STAGE 8 RAYCAST FLOOR] LocalChunkManager/Animate transition handling; Raycast detects map surface before Map/Chunks detach; roots restored when AutoFarm turns OFF; Grab/Eat animation 5x; Grab/post-Grab delays 0.02s/12.")
-print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + Hide Maps placeholder + ESP Player List loaded.")
+print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + MountEiger Hide Maps + ESP Player List loaded.")
 print("[dEnzCreator] V2 UI and MountEiger feature modules initialized.")
