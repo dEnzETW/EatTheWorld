@@ -21,7 +21,7 @@ local WhitelistedUsers = {
     "Carlydemul",
     "ChickenMcNuggetsBG",
     "orewaoreda9",
-    "bubbleblob1926",
+    "bubbleblob196",
     "XxMystic_ShowxX",
     "yakitoritakoyaki319",
     "Nervozka163",
