@@ -3082,7 +3082,6 @@ end)
 -- ===== MountEiger Player Stats ESP V2.2 (integrated) =====
 -- Original card layout and upgrade-value formulas are retained.
 -- ESP polling only runs while ON; generation token prevents duplicate loops.
-local LocalPlayer = player
 local playerESPEnabled = false
 local espObjects = {}
 local espConnections = {}
@@ -3141,7 +3140,7 @@ local function removePlayerStatsESP(targetPlayer)
 end
 
 local function createPlayerStatsESP(targetPlayer)
-    if targetPlayer == LocalPlayer then return end
+    if targetPlayer == player then return end
     local character = targetPlayer.Character
     if not character then return end
     local adornee = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
@@ -3246,7 +3245,7 @@ local function createPlayerStatsESP(targetPlayer)
 end
 
 local function updatePlayerStatsESP(targetPlayer)
-    if targetPlayer == LocalPlayer then return end
+    if targetPlayer == player then return end
     local character = targetPlayer.Character
     if not character then
         removePlayerStatsESP(targetPlayer)
@@ -3293,6 +3292,7 @@ local function setPlayerESPEnabled(enabled)
     if playerESPEnabled == nextEnabled then return end
     playerESPEnabled = nextEnabled
     if playerESPEnabled then
+        bindESPPlayerEvents()
         for _, targetPlayer in ipairs(Players:GetPlayers()) do
             updatePlayerStatsESP(targetPlayer)
         end
@@ -3306,36 +3306,56 @@ local function setPlayerESPEnabled(enabled)
 end
 
 local function trackESPConnection(connection)
-    table.insert(espConnections, connection)
+    if connection then
+        espConnections[#espConnections + 1] = connection
+    end
     return connection
 end
 
-trackESPConnection(Players.PlayerAdded:Connect(function(targetPlayer)
-    trackESPConnection(targetPlayer.CharacterAdded:Connect(function()
-        task.wait(0.5)
-        if playerESPEnabled and running then updatePlayerStatsESP(targetPlayer) end
+local function disconnectESPConnections()
+    for index = #espConnections, 1, -1 do
+        local connection = espConnections[index]
+        if connection then
+            pcall(function() connection:Disconnect() end)
+        end
+        espConnections[index] = nil
+    end
+end
+
+local function bindESPPlayerEvents()
+    disconnectESPConnections()
+    trackESPConnection(Players.PlayerAdded:Connect(function(targetPlayer)
+        if targetPlayer ~= player then
+            trackESPConnection(targetPlayer.CharacterAdded:Connect(function()
+                task.wait(0.5)
+                if playerESPEnabled and running then
+                    updatePlayerStatsESP(targetPlayer)
+                end
+            end))
+            if playerESPEnabled and running then
+                updatePlayerStatsESP(targetPlayer)
+            end
+        end
     end))
-    if playerESPEnabled then updatePlayerStatsESP(targetPlayer) end
-end))
-trackESPConnection(Players.PlayerRemoving:Connect(removePlayerStatsESP))
-for _, targetPlayer in ipairs(Players:GetPlayers()) do
-    if targetPlayer ~= LocalPlayer then
-        trackESPConnection(targetPlayer.CharacterAdded:Connect(function()
-            task.wait(0.5)
-            if playerESPEnabled and running then updatePlayerStatsESP(targetPlayer) end
-        end))
+    trackESPConnection(Players.PlayerRemoving:Connect(function(targetPlayer)
+        removePlayerStatsESP(targetPlayer)
+    end))
+    for _, targetPlayer in ipairs(Players:GetPlayers()) do
+        if targetPlayer ~= player then
+            trackESPConnection(targetPlayer.CharacterAdded:Connect(function()
+                task.wait(0.5)
+                if playerESPEnabled and running then
+                    updatePlayerStatsESP(targetPlayer)
+                end
+            end))
+        end
     end
 end
 
 local function cleanupPlayerStatsESP()
     playerESPEnabled = false
     espLoopGeneration = espLoopGeneration + 1
-    for _, connection in ipairs(espConnections) do
-        if connection and connection.Connected then
-            pcall(function() connection:Disconnect() end)
-        end
-    end
-    table.clear(espConnections)
+    disconnectESPConnections()
     for targetPlayer in pairs(espObjects) do
         removePlayerStatsESP(targetPlayer)
     end
@@ -3354,7 +3374,7 @@ espToggle.TextSize = 10
 espToggle.Font = Enum.Font.GothamSemibold
 espToggle.Parent = characterContent
 Instance.new("UICorner", espToggle).CornerRadius = UDim.new(0, 7)
-espToggle.Activated:Connect(function()
+espToggle.MouseButton1Click:Connect(function()
     local enabled = not playerESPEnabled
     setPlayerESPEnabled(enabled)
     espToggle.BackgroundColor3 = enabled and CHARACTER_ACCENT or toggleOffColor
@@ -3577,6 +3597,8 @@ close.Activated:Connect(function()
     lootCoinsCandyEnabled = false
     emotesEnabled = false
     pcall(disconnectActionPack)
+    pcall(cleanupPlayerStatsESP)
+    pcall(setWallClipEnabled, false)
     local playerScripts = player:FindFirstChild("PlayerScripts")
     local cubeVis = playerScripts and playerScripts:FindFirstChild("CubeVis")
     if cubeVis then cubeVis.Enabled = true end
