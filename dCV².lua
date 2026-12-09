@@ -29,49 +29,6 @@ local VirtualUser = game:GetService("VirtualUser")
 local Workspace = game:GetService("Workspace")
 local player = Players.LocalPlayer
 if not player then return end
-
--- Anti Fall core copied from MountEiger.lua (6).txt; only the player alias
--- is adapted to the existing dEnzCreator V2 variable name.
-local antiFallEnabled = false
-local antiFallConnection = nil
-local function getRespawnPosition()
-    local baseplate = Workspace:FindFirstChild("Baseplate")
-    if baseplate then
-        return baseplate.Position + Vector3.new(0, 40, 0), baseplate.Position.Y
-    else
-        return Vector3.new(0, 40, 0), 0
-    end
-end
-local function startAntiFall(character)
-    if antiFallConnection and antiFallConnection.Connected then
-        antiFallConnection:Disconnect()
-    end
-    antiFallConnection = RunService.Heartbeat:Connect(function()
-        if not antiFallEnabled then return end
-        if not character or not character.Parent then return end
-        local root = character:FindFirstChild("HumanoidRootPart")
-        local humanoid = character:FindFirstChildOfClass("Humanoid")
-        if not root or not humanoid or humanoid.Health <= 0 then return end
-        local respawnPos, baseY = getRespawnPosition()
-        if root.Position.Y < baseY then
-            root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
-            root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
-            character:PivotTo(CFrame.new(respawnPos))
-        end
-    end)
-end
-local function stopAntiFall()
-    if antiFallConnection and antiFallConnection.Connected then
-        antiFallConnection:Disconnect()
-        antiFallConnection = nil
-    end
-end
-player.CharacterAdded:Connect(function(newCharacter)
-    task.wait(0.5)
-    if antiFallEnabled then
-        startAntiFall(newCharacter)
-    end
-end)
 local afkProtectionEnabled = false
 local afkProtectionConnection = player.Idled:Connect(function()
     if not afkProtectionEnabled then return end
@@ -3008,19 +2965,34 @@ characterLayout.FillDirectionMaxCells = 2
 characterLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 characterLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
--- Defense folder: same accordion/grid dimensions as the existing categories.
-local defenseFolderHeader, defenseFolderButton = makeAccordionHeader("Defense", 8, "Defense", false)
-local DEFENSE_ACCENT = Color3.fromRGB(174, 72, 78)
+-- ===== Defense folder | Anti Fall (MountEiger source logic) =====
+local DEFENSE_ACCENT = Color3.fromRGB(150, 48, 65)
+local DEFENSE_BACKGROUND = Color3.fromRGB(43, 30, 42)
+local defenseFolderHeader, defenseFolderButton =
+    makeAccordionHeader("Defense", 8, "Defense", false)
 defenseFolderHeader.BackgroundColor3 = DEFENSE_ACCENT
 defenseFolderButton.BackgroundColor3 = DEFENSE_ACCENT
+local defenseHeaderLabel = defenseFolderHeader:FindFirstChild("DefenseLabel")
+if defenseHeaderLabel then
+    defenseHeaderLabel.TextColor3 = Color3.new(1, 1, 1)
+end
+
 local defenseContent = Instance.new("Frame")
 defenseContent.Name = "DefenseContent"
 defenseContent.LayoutOrder = 9
 defenseContent.Size = UDim2.new(1, 0, 0, 0)
 defenseContent.AutomaticSize = Enum.AutomaticSize.Y
-defenseContent.BackgroundTransparency = 1
+defenseContent.BackgroundColor3 = DEFENSE_BACKGROUND
+defenseContent.BackgroundTransparency = 0
+defenseContent.BorderSizePixel = 0
 defenseContent.Visible = false
 defenseContent.Parent = frame
+Instance.new("UICorner", defenseContent).CornerRadius = UDim.new(0, 6)
+local defensePadding = Instance.new("UIPadding", defenseContent)
+defensePadding.PaddingLeft = UDim.new(0, 6)
+defensePadding.PaddingRight = UDim.new(0, 6)
+defensePadding.PaddingTop = UDim.new(0, 4)
+defensePadding.PaddingBottom = UDim.new(0, 4)
 local defenseLayout = Instance.new("UIGridLayout", defenseContent)
 defenseLayout.SortOrder = Enum.SortOrder.LayoutOrder
 defenseLayout.CellSize = UDim2.new(0.5, -2, 0, 25)
@@ -3029,8 +3001,63 @@ defenseLayout.FillDirectionMaxCells = 2
 defenseLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 defenseLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
--- Anti Fall toggle: MountEiger's original enable/disable flow.
-local antiFallToggle = Instance.new("TextButton")
+local antiFallEnabled = false
+local antiFallConnection = nil
+local antiFallCharacterConnection = nil
+local antiFallToggle = nil
+
+-- Copied from MountEiger source: getRespawnPosition()
+local function getRespawnPosition()
+    local baseplate = Workspace:FindFirstChild("Baseplate")
+    if baseplate then
+        return baseplate.Position + Vector3.new(0, 40, 0), baseplate.Position.Y
+    else
+        return Vector3.new(0, 40, 0), 0
+    end
+end
+
+-- Copied from MountEiger source: startAntiFall(character)
+local function startAntiFall(character)
+    if antiFallConnection and antiFallConnection.Connected then
+        antiFallConnection:Disconnect()
+    end
+    antiFallConnection = RunService.Heartbeat:Connect(function()
+        if not antiFallEnabled then return end
+        if not character or not character.Parent then return end
+        local root = character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+        if not root or not humanoid or humanoid.Health <= 0 then return end
+        local respawnPos, baseY = getRespawnPosition()
+        if root.Position.Y < baseY then
+            root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+            root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+            character:PivotTo(CFrame.new(respawnPos))
+        end
+    end)
+end
+
+-- Copied from MountEiger source: stopAntiFall()
+local function stopAntiFall()
+    if antiFallConnection and antiFallConnection.Connected then
+        antiFallConnection:Disconnect()
+        antiFallConnection = nil
+    end
+end
+
+local function setAntiFallEnabled(enabled)
+    antiFallEnabled = enabled == true
+    if antiFallEnabled then
+        local char = player.Character
+        if char and char.Parent then
+            startAntiFall(char)
+        end
+    else
+        stopAntiFall()
+    end
+    antiFallToggle.BackgroundColor3 = antiFallEnabled and DEFENSE_ACCENT or toggleOffColor
+end
+
+antiFallToggle = Instance.new("TextButton")
 antiFallToggle.Name = "AntiFallToggle"
 antiFallToggle.LayoutOrder = 1
 antiFallToggle.Size = UDim2.new(0.5, -2, 0, 25)
@@ -3043,17 +3070,15 @@ antiFallToggle.Font = Enum.Font.GothamSemibold
 antiFallToggle.Parent = defenseContent
 Instance.new("UICorner", antiFallToggle).CornerRadius = UDim.new(0, 7)
 antiFallToggle.Activated:Connect(function()
-    antiFallEnabled = not antiFallEnabled
-    antiFallToggle.BackgroundColor3 = antiFallEnabled and DEFENSE_ACCENT or toggleOffColor
+    setAntiFallEnabled(not antiFallEnabled)
+end)
+
+-- Same respawn behavior as MountEiger.
+antiFallCharacterConnection = player.CharacterAdded:Connect(function(newCharacter)
+    task.wait(0.5)
     if antiFallEnabled then
-        local char = player.Character
-        if char and char.Parent then
-            startAntiFall(char)
-        end
-    else
-        stopAntiFall()
+        startAntiFall(newCharacter)
     end
-    print("[dEnzCreator Anti Fall]", antiFallEnabled and "ON" or "OFF")
 end)
 
 local emotesEnabled = false
@@ -3203,7 +3228,7 @@ espToggle.Font = Enum.Font.GothamSemibold
 espToggle.Parent = characterContent
 Instance.new("UICorner", espToggle).CornerRadius = UDim.new(0, 7)
 
-local characterExpanded, minimized
+local characterExpanded, minimized, defenseExpanded
 local setESPPanelVisible = function() end
 
 -- ===== dEnzCreator ESP + Player List (embedded in the existing V2 UI) =====
@@ -3882,20 +3907,19 @@ end)
 local controlsExpanded = false
 characterExpanded = false
 local statusExpanded = false
-local defenseExpanded = false
 minimized = false
-
-defenseFolderButton.Activated:Connect(function()
-    defenseExpanded = not defenseExpanded
-    defenseContent.Visible = defenseExpanded
-    defenseFolderButton.Text = defenseExpanded and "-" or "+"
-end)
 
 characterFolderButton.Activated:Connect(function()
     characterExpanded = not characterExpanded
     characterContent.Visible = characterExpanded
     setESPPanelVisible(characterExpanded and not minimized)
     characterFolderButton.Text = characterExpanded and "-" or "+"
+end)
+
+defenseFolderButton.Activated:Connect(function()
+    defenseExpanded = not defenseExpanded
+    defenseContent.Visible = defenseExpanded
+    defenseFolderButton.Text = defenseExpanded and "-" or "+"
 end)
 
 controlsFolderButton.Activated:Connect(function()
@@ -3916,9 +3940,9 @@ minimize.Activated:Connect(function()
     controlsContent.Visible = not minimized and controlsExpanded
     characterFolderHeader.Visible = not minimized
     characterContent.Visible = not minimized and characterExpanded
+    setESPPanelVisible(not minimized and characterExpanded)
     defenseFolderHeader.Visible = not minimized
     defenseContent.Visible = not minimized and defenseExpanded
-    setESPPanelVisible(not minimized and characterExpanded)
     statusFolderHeader.Visible = not minimized
     statusContent.Visible = not minimized and statusExpanded
     minimize.Text = minimized and "+" or "-"
@@ -3930,11 +3954,14 @@ close.Activated:Connect(function()
     autoClaimEnabled = false
     lootCoinsCandyEnabled = false
     emotesEnabled = false
+    setAntiFallEnabled(false)
+    if antiFallCharacterConnection then
+        antiFallCharacterConnection:Disconnect()
+        antiFallCharacterConnection = nil
+    end
     pcall(disconnectActionPack)
     pcall(cleanupStandaloneESP)
     pcall(setWallClipEnabled, false)
-    antiFallEnabled = false
-    pcall(stopAntiFall)
     local playerScripts = player:FindFirstChild("PlayerScripts")
     local cubeVis = playerScripts and playerScripts:FindFirstChild("CubeVis")
     if cubeVis then cubeVis.Enabled = true end
@@ -4055,6 +4082,11 @@ gui.AncestryChanged:Connect(function(_, parent)
         autoClaimEnabled = false
         lootCoinsCandyEnabled = false
         emotesEnabled = false
+        setAntiFallEnabled(false)
+        if antiFallCharacterConnection then
+            antiFallCharacterConnection:Disconnect()
+            antiFallCharacterConnection = nil
+        end
         pcall(disconnectActionPack)
         pcall(setWallClipEnabled, false)
         pcall(cleanupStandaloneESP)
@@ -4084,5 +4116,5 @@ gui.AncestryChanged:Connect(function(_, parent)
     end
 end)
 print("[dEnzCreator STAGE 8 RAYCAST FLOOR] LocalChunkManager/Animate transition handling; Raycast detects map surface before Map/Chunks detach; roots restored when AutoFarm turns OFF; Grab/Eat animation 5x; Grab/post-Grab delays 0.02s/12.")
-print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + Hide Maps placeholder + ESP Player List loaded.")
+print("[dEnzCreator V5] Auto Eat, Auto Farm, Rewards, Glitch Mode, Character > Emotes + WallClip + Hide Maps placeholder + ESP Player List, Defense > Anti Fall loaded.")
 print("[dEnzCreator] V2 UI and MountEiger feature modules initialized.")
