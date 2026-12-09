@@ -3081,6 +3081,54 @@ do
     antiFallButton.Parent = defenseContent
     Instance.new("UICorner", antiFallButton).CornerRadius = UDim.new(0, 7)
 
+    -- Anti Anchor: follows the MountEiger/GELUT RenderStepped pattern.
+    -- Only unanchors BaseParts belonging to the local player's current character.
+    local antiAnchorEnabled = false
+    local antiAnchorConnection = nil
+    local antiAnchorButton = Instance.new("TextButton")
+    antiAnchorButton.Name = "AntiAnchorToggle"
+    antiAnchorButton.LayoutOrder = 2
+    antiAnchorButton.Size = UDim2.new(0.5, -2, 0, 25)
+    antiAnchorButton.BackgroundColor3 = toggleOffColor
+    antiAnchorButton.BorderSizePixel = 0
+    antiAnchorButton.Text = "Anti Anchor: OFF"
+    antiAnchorButton.TextColor3 = Color3.new(1, 1, 1)
+    antiAnchorButton.TextSize = 9
+    antiAnchorButton.Font = Enum.Font.GothamSemibold
+    antiAnchorButton.TextWrapped = true
+    antiAnchorButton.Parent = defenseContent
+    Instance.new("UICorner", antiAnchorButton).CornerRadius = UDim.new(0, 7)
+
+    local function setAntiAnchorEnabled(enabled)
+        antiAnchorEnabled = enabled == true
+        if antiAnchorConnection then
+            antiAnchorConnection:Disconnect()
+            antiAnchorConnection = nil
+        end
+
+        if antiAnchorEnabled then
+            antiAnchorConnection = RunService.RenderStepped:Connect(function()
+                if not antiAnchorEnabled or not gui.Parent then return end
+                local currentCharacter = player.Character
+                if not currentCharacter or not currentCharacter.Parent then return end
+                for _, part in ipairs(currentCharacter:GetDescendants()) do
+                    if part:IsA("BasePart") and part.Anchored then
+                        part.Anchored = false
+                    end
+                end
+            end)
+            antiAnchorButton.Text = "Anti Anchor: ON"
+            antiAnchorButton.BackgroundColor3 = DEFENSE_ACCENT
+        else
+            antiAnchorButton.Text = "Anti Anchor: OFF"
+            antiAnchorButton.BackgroundColor3 = toggleOffColor
+        end
+    end
+
+    antiAnchorButton.Activated:Connect(function()
+        setAntiAnchorEnabled(not antiAnchorEnabled)
+    end)
+
     local function stopAntiFall()
         if antiFallConnection then
             antiFallConnection:Disconnect()
@@ -3142,6 +3190,11 @@ do
 
     -- Disconnect background listeners when the main dEnzCreator GUI is closed.
     gui.Destroying:Connect(function()
+        antiAnchorEnabled = false
+        if antiAnchorConnection then
+            antiAnchorConnection:Disconnect()
+            antiAnchorConnection = nil
+        end
         antiFallEnabled = false
         stopAntiFall()
         if antiFallCharacterConnection then
