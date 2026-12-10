@@ -3309,12 +3309,14 @@ do
         end
     end)
 
-    -- SkyWalk: adapted from MountEiger's GELUT V13 implementation.
-    -- Saves the activation pivot, moves the character 4000 studs upward,
-    -- creates a transparent walkable platform, and restores the saved pivot on OFF.
+    -- SkyWalk: MountEiger GELUT V13 behavior, integrated into dEnzCreator Defense.
+    -- Save the activation transform, teleport +4000 studs, create the same
+    -- transparent 250000 x 10 x 250000 walkable platform, keep normal Humanoid
+    -- movement/joystick control, and restore the saved transform on OFF.
     local skyWalk = {
         enabled = false,
         savedPivot = nil,
+        savedPosition = nil,
         platform = nil,
         heartbeat = nil,
         characterConnection = nil,
@@ -3368,6 +3370,7 @@ do
             humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
         end
         skyWalk.savedPivot = nil
+        skyWalk.savedPosition = nil
     end
 
     skyWalk.start = function()
@@ -3381,10 +3384,12 @@ do
 
         skyWalk.clear()
         skyWalk.savedPivot = character:GetPivot()
+        skyWalk.savedPosition = root.Position
         local targetPivot = skyWalk.savedPivot + Vector3.new(0, skyWalk.teleportHeight, 0)
         local moved = pcall(function() character:PivotTo(targetPivot) end)
         if not moved then
             skyWalk.savedPivot = nil
+            skyWalk.savedPosition = nil
             return false
         end
 
@@ -3459,6 +3464,7 @@ do
             skyWalk.enabled = false
             skyWalk.clear()
             skyWalk.savedPivot = nil
+            skyWalk.savedPosition = nil
             skyWalk.button.Text = "SkyWalk"
             skyWalk.button.BackgroundColor3 = toggleOffColor
         end
