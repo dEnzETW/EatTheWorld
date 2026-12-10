@@ -3073,7 +3073,7 @@ do
     antiFallButton.Size = UDim2.new(0.5, -2, 0, 25)
     antiFallButton.BackgroundColor3 = toggleOffColor
     antiFallButton.BorderSizePixel = 0
-    antiFallButton.Text = "Anti Fall: OFF"
+    antiFallButton.Text = "Anti Fall"
     antiFallButton.TextColor3 = Color3.new(1, 1, 1)
     antiFallButton.TextSize = 9
     antiFallButton.Font = Enum.Font.GothamSemibold
@@ -3091,7 +3091,7 @@ do
     antiAnchorButton.Size = UDim2.new(0.5, -2, 0, 25)
     antiAnchorButton.BackgroundColor3 = toggleOffColor
     antiAnchorButton.BorderSizePixel = 0
-    antiAnchorButton.Text = "Anti Anchor: OFF"
+    antiAnchorButton.Text = "Anti Anchor"
     antiAnchorButton.TextColor3 = Color3.new(1, 1, 1)
     antiAnchorButton.TextSize = 9
     antiAnchorButton.Font = Enum.Font.GothamSemibold
@@ -3117,10 +3117,10 @@ do
                     end
                 end
             end)
-            antiAnchorButton.Text = "Anti Anchor: ON"
+            antiAnchorButton.Text = "Anti Anchor"
             antiAnchorButton.BackgroundColor3 = DEFENSE_ACCENT
         else
-            antiAnchorButton.Text = "Anti Anchor: OFF"
+            antiAnchorButton.Text = "Anti Anchor"
             antiAnchorButton.BackgroundColor3 = toggleOffColor
         end
     end
@@ -3139,7 +3139,7 @@ do
     platformButton.Size = UDim2.new(0.5, -2, 0, 25)
     platformButton.BackgroundColor3 = toggleOffColor
     platformButton.BorderSizePixel = 0
-    platformButton.Text = "Platform: OFF"
+    platformButton.Text = "Platform"
     platformButton.TextColor3 = Color3.new(1, 1, 1)
     platformButton.TextSize = 9
     platformButton.Font = Enum.Font.GothamSemibold
@@ -3179,11 +3179,11 @@ do
         platformEnabled = enabled == true
         if platformEnabled then
             createBigPlatform()
-            platformButton.Text = "Platform: ON"
+            platformButton.Text = "Platform"
             platformButton.BackgroundColor3 = DEFENSE_ACCENT
         else
             removeBigPlatform()
-            platformButton.Text = "Platform: OFF"
+            platformButton.Text = "Platform"
             platformButton.BackgroundColor3 = toggleOffColor
         end
     end
@@ -3213,7 +3213,7 @@ do
     platGuard.button.Size = UDim2.new(0.5, -2, 0, 25)
     platGuard.button.BackgroundColor3 = toggleOffColor
     platGuard.button.BorderSizePixel = 0
-    platGuard.button.Text = "PlatGuard: OFF"
+    platGuard.button.Text = "PlatGuard"
     platGuard.button.TextColor3 = Color3.new(1, 1, 1)
     platGuard.button.TextSize = 9
     platGuard.button.Font = Enum.Font.GothamSemibold
@@ -3279,16 +3279,16 @@ do
         platGuard.enabled = enabled == true
         if platGuard.enabled then
             if platGuard.create() then
-                platGuard.button.Text = "PlatGuard: ON"
+                platGuard.button.Text = "PlatGuard"
                 platGuard.button.BackgroundColor3 = DEFENSE_ACCENT
             else
                 platGuard.enabled = false
-                platGuard.button.Text = "PlatGuard: OFF"
+                platGuard.button.Text = "PlatGuard"
                 platGuard.button.BackgroundColor3 = toggleOffColor
             end
         else
             platGuard.remove()
-            platGuard.button.Text = "PlatGuard: OFF"
+            platGuard.button.Text = "PlatGuard"
             platGuard.button.BackgroundColor3 = toggleOffColor
         end
     end
@@ -3310,7 +3310,7 @@ do
     end)
 
     -- SkyWalk: adapted from MountEiger's GELUT V13 implementation.
-    -- Saves the activation pivot, moves the character 10000 studs upward,
+    -- Saves the activation pivot, moves the character 7000 studs upward,
     -- creates a transparent walkable platform, and restores the saved pivot on OFF.
     local skyWalk = {
         enabled = false,
@@ -3319,7 +3319,7 @@ do
         heartbeat = nil,
         characterConnection = nil,
         button = nil,
-        teleportHeight = 10000,
+        teleportHeight = 7000,
     }
 
     skyWalk.button = Instance.new("TextButton")
@@ -3328,7 +3328,7 @@ do
     skyWalk.button.Size = UDim2.new(0.5, -2, 0, 25)
     skyWalk.button.BackgroundColor3 = toggleOffColor
     skyWalk.button.BorderSizePixel = 0
-    skyWalk.button.Text = "SkyWalk: OFF"
+    skyWalk.button.Text = "SkyWalk"
     skyWalk.button.TextColor3 = Color3.new(1, 1, 1)
     skyWalk.button.TextSize = 9
     skyWalk.button.Font = Enum.Font.GothamSemibold
@@ -3426,7 +3426,7 @@ do
             local currentHumanoid = currentCharacter and currentCharacter:FindFirstChildOfClass("Humanoid")
             if not currentRoot or not currentHumanoid or currentHumanoid.Health <= 0 or not skyWalk.platform then
                 skyWalk.stop(false)
-                skyWalk.button.Text = "SkyWalk: OFF"
+                skyWalk.button.Text = "SkyWalk"
                 skyWalk.button.BackgroundColor3 = toggleOffColor
             end
         end)
@@ -3436,16 +3436,16 @@ do
     skyWalk.setEnabled = function(enabled)
         if enabled then
             if skyWalk.start() then
-                skyWalk.button.Text = "SkyWalk: ON"
+                skyWalk.button.Text = "SkyWalk"
                 skyWalk.button.BackgroundColor3 = DEFENSE_ACCENT
             else
                 skyWalk.enabled = false
-                skyWalk.button.Text = "SkyWalk: OFF"
+                skyWalk.button.Text = "SkyWalk"
                 skyWalk.button.BackgroundColor3 = toggleOffColor
             end
         else
             skyWalk.stop(true)
-            skyWalk.button.Text = "SkyWalk: OFF"
+            skyWalk.button.Text = "SkyWalk"
             skyWalk.button.BackgroundColor3 = toggleOffColor
         end
     end
@@ -3459,7 +3459,7 @@ do
             skyWalk.enabled = false
             skyWalk.clear()
             skyWalk.savedPivot = nil
-            skyWalk.button.Text = "SkyWalk: OFF"
+            skyWalk.button.Text = "SkyWalk"
             skyWalk.button.BackgroundColor3 = toggleOffColor
         end
     end)
@@ -3509,11 +3509,11 @@ do
             if character and character.Parent then
                 startAntiFall(character)
             end
-            antiFallButton.Text = "Anti Fall: ON"
+            antiFallButton.Text = "Anti Fall"
             antiFallButton.BackgroundColor3 = DEFENSE_ACCENT
         else
             stopAntiFall()
-            antiFallButton.Text = "Anti Fall: OFF"
+            antiFallButton.Text = "Anti Fall"
             antiFallButton.BackgroundColor3 = toggleOffColor
         end
     end
