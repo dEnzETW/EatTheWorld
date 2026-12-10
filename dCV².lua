@@ -3192,6 +3192,129 @@ do
         setPlatformEnabled(not platformEnabled)
     end)
 
+    -- PlatGuard: independent safety platform add-on from MountEiger.
+    -- It does not replace or modify the original Big Platform toggle.
+    local platformSafetyPart = nil
+    local platformSafetyHighlight = nil
+    local platformSafetyFollowConnection = nil
+    local platformSafetyEnabled = false
+    local PLATFORM_SAFETY_Y = -500
+    local PLATFORM_SAFETY_SIZE = 2500000
+    local PLATFORM_SAFETY_THICKNESS = 10
+    local PLATFORM_SAFETY_COLOR = Color3.fromRGB(38, 59, 145)
+    local PLATFORM_SAFETY_TRANSPARENCY = 0.75
+    local PLATFORM_SAFETY_AURA = Color3.fromRGB(105, 145, 255)
+
+    local platGuardButton = Instance.new("TextButton")
+    platGuardButton.Name = "PlatGuardToggle"
+    platGuardButton.LayoutOrder = 4
+    platGuardButton.Size = UDim2.new(0.5, -2, 0, 25)
+    platGuardButton.BackgroundColor3 = toggleOffColor
+    platGuardButton.BorderSizePixel = 0
+    platGuardButton.Text = "PlatGuard: OFF"
+    platGuardButton.TextColor3 = Color3.new(1, 1, 1)
+    platGuardButton.TextSize = 9
+    platGuardButton.Font = Enum.Font.GothamSemibold
+    platGuardButton.TextWrapped = true
+    platGuardButton.Parent = defenseContent
+    Instance.new("UICorner", platGuardButton).CornerRadius = UDim.new(0, 7)
+
+    local function removePlatformSafety()
+        if platformSafetyFollowConnection then
+            pcall(function()
+                platformSafetyFollowConnection:Disconnect()
+            end)
+            platformSafetyFollowConnection = nil
+        end
+        if platformSafetyPart then
+            pcall(function()
+                platformSafetyPart:Destroy()
+            end)
+            platformSafetyPart = nil
+        end
+        platformSafetyHighlight = nil
+    end
+
+    local function createPlatformSafety()
+        local character = player.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not root then return false end
+
+        removePlatformSafety()
+        local part = Instance.new("Part")
+        part.Name = "dEnzCreator_PlatformSafety_AddOn"
+        part.Size = Vector3.new(PLATFORM_SAFETY_SIZE, PLATFORM_SAFETY_THICKNESS, PLATFORM_SAFETY_SIZE)
+        part.Position = Vector3.new(root.Position.X, PLATFORM_SAFETY_Y, root.Position.Z)
+        part.Anchored = true
+        part.CanCollide = true
+        part.CanTouch = false
+        part.CanQuery = false
+        part.CastShadow = false
+        part.Color = PLATFORM_SAFETY_COLOR
+        part.Material = Enum.Material.Neon
+        part.Transparency = PLATFORM_SAFETY_TRANSPARENCY
+        part.Parent = Workspace
+
+        local highlight = Instance.new("Highlight")
+        highlight.Name = "dEnzCreator_PlatformSafetyAura_AddOn"
+        highlight.Adornee = part
+        highlight.FillColor = PLATFORM_SAFETY_AURA
+        highlight.FillTransparency = 0.82
+        highlight.OutlineColor = PLATFORM_SAFETY_AURA
+        highlight.OutlineTransparency = 0.12
+        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        highlight.Parent = part
+
+        platformSafetyPart = part
+        platformSafetyHighlight = highlight
+        platformSafetyFollowConnection = RunService.Heartbeat:Connect(function()
+            if not platformSafetyEnabled then return end
+            local currentCharacter = player.Character
+            local currentRoot = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+            if not currentRoot or not platformSafetyPart or not platformSafetyPart.Parent then return end
+            platformSafetyPart.Position = Vector3.new(
+                currentRoot.Position.X,
+                PLATFORM_SAFETY_Y,
+                currentRoot.Position.Z
+            )
+        end)
+        return true
+    end
+
+    local function setPlatformSafetyEnabled(enabled)
+        platformSafetyEnabled = enabled == true
+        if platformSafetyEnabled then
+            if createPlatformSafety() then
+                platGuardButton.Text = "PlatGuard: ON"
+                platGuardButton.BackgroundColor3 = DEFENSE_ACCENT
+            else
+                platformSafetyEnabled = false
+                platGuardButton.Text = "PlatGuard: OFF"
+                platGuardButton.BackgroundColor3 = toggleOffColor
+            end
+        else
+            removePlatformSafety()
+            platGuardButton.Text = "PlatGuard: OFF"
+            platGuardButton.BackgroundColor3 = toggleOffColor
+        end
+    end
+
+    platGuardButton.Activated:Connect(function()
+        setPlatformSafetyEnabled(not platformSafetyEnabled)
+    end)
+
+    local platformSafetyCharacterConnection = player.CharacterAdded:Connect(function(newCharacter)
+        removePlatformSafety()
+        if platformSafetyEnabled then
+            task.spawn(function()
+                local root = newCharacter:WaitForChild("HumanoidRootPart", 8)
+                if platformSafetyEnabled and root and player.Character == newCharacter then
+                    createPlatformSafety()
+                end
+            end)
+        end
+    end)
+
     local platformCharacterConnection = player.CharacterAdded:Connect(function()
         if platformEnabled then
             task.defer(createBigPlatform)
@@ -3268,6 +3391,12 @@ do
         stopAntiFall()
         platformEnabled = false
         removeBigPlatform()
+        platformSafetyEnabled = false
+        removePlatformSafety()
+        if platformSafetyCharacterConnection then
+            platformSafetyCharacterConnection:Disconnect()
+            platformSafetyCharacterConnection = nil
+        end
         if platformCharacterConnection then
             platformCharacterConnection:Disconnect()
             platformCharacterConnection = nil
