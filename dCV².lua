@@ -3319,7 +3319,7 @@ do
         heartbeat = nil,
         characterConnection = nil,
         button = nil,
-        teleportHeight = 5000,
+        teleportHeight = 4500,
     }
 
     skyWalk.button = Instance.new("TextButton")
