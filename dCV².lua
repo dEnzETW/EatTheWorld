@@ -3344,7 +3344,9 @@ do
     end
 
 
-    end)()
+    end, function(err)
+        warn("[dEnzCreator] Target Grab setup error: " .. tostring(err))
+    end)
 
     local battleExpanded = false
     battleContent:SetAttribute("Expanded", false)
