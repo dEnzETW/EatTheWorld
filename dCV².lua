@@ -3309,6 +3309,161 @@ do
         end
     end)
 
+    -- SkyWalk: adapted from MountEiger's GELUT V13 implementation.
+    -- Saves the activation pivot, moves the character 10000 studs upward,
+    -- creates a transparent walkable platform, and restores the saved pivot on OFF.
+    local skyWalk = {
+        enabled = false,
+        savedPivot = nil,
+        platform = nil,
+        heartbeat = nil,
+        characterConnection = nil,
+        button = nil,
+        teleportHeight = 10000,
+    }
+
+    skyWalk.button = Instance.new("TextButton")
+    skyWalk.button.Name = "SkyWalkToggle"
+    skyWalk.button.LayoutOrder = 5
+    skyWalk.button.Size = UDim2.new(0.5, -2, 0, 25)
+    skyWalk.button.BackgroundColor3 = toggleOffColor
+    skyWalk.button.BorderSizePixel = 0
+    skyWalk.button.Text = "SkyWalk: OFF"
+    skyWalk.button.TextColor3 = Color3.new(1, 1, 1)
+    skyWalk.button.TextSize = 9
+    skyWalk.button.Font = Enum.Font.GothamSemibold
+    skyWalk.button.TextWrapped = true
+    skyWalk.button.Parent = defenseContent
+    Instance.new("UICorner", skyWalk.button).CornerRadius = UDim.new(0, 7)
+
+    skyWalk.clear = function()
+        if skyWalk.heartbeat then
+            pcall(function() skyWalk.heartbeat:Disconnect() end)
+            skyWalk.heartbeat = nil
+        end
+        if skyWalk.platform then
+            pcall(function() skyWalk.platform:Destroy() end)
+            skyWalk.platform = nil
+        end
+    end
+
+    skyWalk.stop = function(restoreOrigin)
+        skyWalk.enabled = false
+        skyWalk.clear()
+
+        local character = player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if restoreOrigin and character and skyWalk.savedPivot then
+            pcall(function()
+                character:PivotTo(skyWalk.savedPivot)
+                local root = character:FindFirstChild("HumanoidRootPart")
+                if root then
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    root.AssemblyAngularVelocity = Vector3.zero
+                end
+            end)
+        end
+        if humanoid then
+            humanoid.PlatformStand = false
+            humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end
+        skyWalk.savedPivot = nil
+    end
+
+    skyWalk.start = function()
+        local character = player.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if not character or not root or not humanoid or humanoid.Health <= 0 then
+            warn("SKYWALK: character is not ready.")
+            return false
+        end
+
+        skyWalk.clear()
+        skyWalk.savedPivot = character:GetPivot()
+        local targetPivot = skyWalk.savedPivot + Vector3.new(0, skyWalk.teleportHeight, 0)
+        local moved = pcall(function() character:PivotTo(targetPivot) end)
+        if not moved then
+            skyWalk.savedPivot = nil
+            return false
+        end
+
+        root = character:FindFirstChild("HumanoidRootPart")
+        humanoid = character:FindFirstChildOfClass("Humanoid")
+        if not root or not humanoid then
+            skyWalk.stop(false)
+            return false
+        end
+
+        local thickness = 10
+        local footOffset = humanoid.HipHeight + (root.Size.Y * 0.5)
+        local platformTopY = root.Position.Y - footOffset
+        local part = Instance.new("Part")
+        part.Name = "dEnzCreator_SkyWalkPlatform"
+        part.Anchored = true
+        part.Size = Vector3.new(250000, thickness, 250000)
+        part.CFrame = CFrame.new(root.Position.X, platformTopY - (thickness * 0.5), root.Position.Z)
+        part.Transparency = 1
+        part.CanCollide = true
+        part.CanTouch = false
+        part.CanQuery = false
+        part.CastShadow = false
+        part.Parent = Workspace
+        skyWalk.platform = part
+
+        humanoid.PlatformStand = false
+        humanoid.AutoRotate = true
+        humanoid.Sit = false
+        humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+
+        skyWalk.enabled = true
+        skyWalk.heartbeat = RunService.Heartbeat:Connect(function()
+            if not skyWalk.enabled then return end
+            local currentCharacter = player.Character
+            local currentRoot = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+            local currentHumanoid = currentCharacter and currentCharacter:FindFirstChildOfClass("Humanoid")
+            if not currentRoot or not currentHumanoid or currentHumanoid.Health <= 0 or not skyWalk.platform then
+                skyWalk.stop(false)
+                skyWalk.button.Text = "SkyWalk: OFF"
+                skyWalk.button.BackgroundColor3 = toggleOffColor
+            end
+        end)
+        return true
+    end
+
+    skyWalk.setEnabled = function(enabled)
+        if enabled then
+            if skyWalk.start() then
+                skyWalk.button.Text = "SkyWalk: ON"
+                skyWalk.button.BackgroundColor3 = DEFENSE_ACCENT
+            else
+                skyWalk.enabled = false
+                skyWalk.button.Text = "SkyWalk: OFF"
+                skyWalk.button.BackgroundColor3 = toggleOffColor
+            end
+        else
+            skyWalk.stop(true)
+            skyWalk.button.Text = "SkyWalk: OFF"
+            skyWalk.button.BackgroundColor3 = toggleOffColor
+        end
+    end
+
+    skyWalk.button.Activated:Connect(function()
+        skyWalk.setEnabled(not skyWalk.enabled)
+    end)
+
+    skyWalk.characterConnection = player.CharacterAdded:Connect(function()
+        if skyWalk.enabled or skyWalk.platform or skyWalk.heartbeat then
+            skyWalk.enabled = false
+            skyWalk.clear()
+            skyWalk.savedPivot = nil
+            skyWalk.button.Text = "SkyWalk: OFF"
+            skyWalk.button.BackgroundColor3 = toggleOffColor
+        end
+    end)
+
     local platformCharacterConnection = player.CharacterAdded:Connect(function()
         if platformEnabled then
             task.defer(createBigPlatform)
@@ -3387,6 +3542,11 @@ do
         removeBigPlatform()
         platGuard.enabled = false
         platGuard.remove()
+        skyWalk.stop(false)
+        if skyWalk.characterConnection then
+            skyWalk.characterConnection:Disconnect()
+            skyWalk.characterConnection = nil
+        end
         if platGuard.characterConnection then
             platGuard.characterConnection:Disconnect()
             platGuard.characterConnection = nil
