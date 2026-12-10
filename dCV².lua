@@ -3470,6 +3470,176 @@ do
         end
     end)
 
+    -- GroundWalk: MountEiger GELUT V13 behavior, integrated into dEnzCreator Defense.
+    -- Save the activation transform, move 4000 studs downward, create a transparent
+    -- 250000 x 10 x 250000 local platform, anchor the character, and restore origin on OFF.
+    local GROUND_TELEPORT_DEPTH = 4000
+    local groundWalk = {
+        enabled = false,
+        savedPivot = nil,
+        savedPosition = nil,
+        platform = nil,
+        heartbeat = nil,
+        rootWasAnchored = nil,
+        characterConnection = nil,
+        button = nil,
+    }
+
+    groundWalk.button = Instance.new("TextButton")
+    groundWalk.button.Name = "GroundWalkToggle"
+    groundWalk.button.LayoutOrder = 6
+    groundWalk.button.Size = UDim2.new(0.5, -2, 0, 25)
+    groundWalk.button.BackgroundColor3 = toggleOffColor
+    groundWalk.button.BorderSizePixel = 0
+    groundWalk.button.Text = "GroundWalk"
+    groundWalk.button.TextColor3 = Color3.new(1, 1, 1)
+    groundWalk.button.TextSize = 9
+    groundWalk.button.Font = Enum.Font.GothamSemibold
+    groundWalk.button.TextWrapped = true
+    groundWalk.button.Parent = defenseContent
+    Instance.new("UICorner", groundWalk.button).CornerRadius = UDim.new(0, 7)
+
+    groundWalk.clear = function()
+        if groundWalk.heartbeat then
+            pcall(function() groundWalk.heartbeat:Disconnect() end)
+            groundWalk.heartbeat = nil
+        end
+        if groundWalk.platform then
+            pcall(function() groundWalk.platform:Destroy() end)
+            groundWalk.platform = nil
+        end
+    end
+
+    groundWalk.stop = function(restoreOrigin)
+        groundWalk.enabled = false
+        groundWalk.clear()
+
+        local character = player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if character and restoreOrigin and groundWalk.savedPivot then
+            pcall(function()
+                local root = character:FindFirstChild("HumanoidRootPart")
+                if root then
+                    root.Anchored = false
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    root.AssemblyAngularVelocity = Vector3.zero
+                end
+                character:PivotTo(groundWalk.savedPivot)
+                if root and groundWalk.rootWasAnchored ~= nil then
+                    root.Anchored = groundWalk.rootWasAnchored
+                end
+            end)
+        end
+        if humanoid then
+            humanoid.PlatformStand = false
+            humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end
+        groundWalk.savedPivot = nil
+        groundWalk.savedPosition = nil
+        groundWalk.rootWasAnchored = nil
+        if groundWalk.button then
+            groundWalk.button.Text = "GroundWalk"
+            groundWalk.button.BackgroundColor3 = toggleOffColor
+        end
+    end
+
+    groundWalk.start = function()
+        local character = player.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if not character or not root or not humanoid or humanoid.Health <= 0 then
+            warn("GROUNDWALK: character is not ready.")
+            return false
+        end
+
+        groundWalk.clear()
+        groundWalk.savedPivot = character:GetPivot()
+        groundWalk.savedPosition = root.Position
+        groundWalk.rootWasAnchored = root.Anchored
+
+        local targetPivot = groundWalk.savedPivot + Vector3.new(0, -GROUND_TELEPORT_DEPTH, 0)
+        local moved = pcall(function() character:PivotTo(targetPivot) end)
+        if not moved then
+            groundWalk.savedPivot = nil
+            groundWalk.savedPosition = nil
+            groundWalk.rootWasAnchored = nil
+            return false
+        end
+
+        root = character:FindFirstChild("HumanoidRootPart")
+        humanoid = character:FindFirstChildOfClass("Humanoid")
+        if not root or not humanoid then
+            groundWalk.stop(false)
+            return false
+        end
+
+        local platformThickness = 10
+        local footOffset = humanoid.HipHeight + (root.Size.Y * 0.5)
+        local platformTopY = root.Position.Y - footOffset
+        local part = Instance.new("Part")
+        part.Name = "dEnzCreator_GroundWalkPlatform"
+        part.Anchored = true
+        part.Size = Vector3.new(250000, platformThickness, 250000)
+        part.CFrame = CFrame.new(root.Position.X, platformTopY - (platformThickness * 0.5), root.Position.Z)
+        part.Transparency = 1
+        part.CanCollide = true
+        part.CanTouch = false
+        part.CanQuery = false
+        part.CastShadow = false
+        part.Parent = Workspace
+        groundWalk.platform = part
+
+        -- Preserve MountEiger's tested GroundWalk behavior: lock the root at the lower level.
+        humanoid.PlatformStand = false
+        humanoid.Sit = false
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        root.Anchored = true
+
+        groundWalk.enabled = true
+        groundWalk.heartbeat = RunService.Heartbeat:Connect(function()
+            if not groundWalk.enabled then return end
+            local currentCharacter = player.Character
+            local currentRoot = currentCharacter and currentCharacter:FindFirstChild("HumanoidRootPart")
+            local currentHumanoid = currentCharacter and currentCharacter:FindFirstChildOfClass("Humanoid")
+            if not currentRoot or not currentHumanoid or currentHumanoid.Health <= 0 or not groundWalk.platform then
+                groundWalk.stop(false)
+            end
+        end)
+        return true
+    end
+
+    groundWalk.setEnabled = function(enabled)
+        if enabled then
+            if groundWalk.start() then
+                groundWalk.button.Text = "GroundWalk"
+                groundWalk.button.BackgroundColor3 = DEFENSE_ACCENT
+            else
+                groundWalk.enabled = false
+                groundWalk.button.Text = "GroundWalk"
+                groundWalk.button.BackgroundColor3 = toggleOffColor
+            end
+        else
+            groundWalk.stop(true)
+        end
+    end
+
+    groundWalk.button.Activated:Connect(function()
+        groundWalk.setEnabled(not groundWalk.enabled)
+    end)
+
+    groundWalk.characterConnection = player.CharacterAdded:Connect(function()
+        if groundWalk.enabled or groundWalk.platform or groundWalk.heartbeat then
+            groundWalk.enabled = false
+            groundWalk.clear()
+            groundWalk.savedPivot = nil
+            groundWalk.savedPosition = nil
+            groundWalk.rootWasAnchored = nil
+            groundWalk.button.Text = "GroundWalk"
+            groundWalk.button.BackgroundColor3 = toggleOffColor
+        end
+    end)
+
     local platformCharacterConnection = player.CharacterAdded:Connect(function()
         if platformEnabled then
             task.defer(createBigPlatform)
@@ -3549,6 +3719,11 @@ do
         platGuard.enabled = false
         platGuard.remove()
         skyWalk.stop(false)
+        groundWalk.stop(false)
+        if groundWalk.characterConnection then
+            groundWalk.characterConnection:Disconnect()
+            groundWalk.characterConnection = nil
+        end
         if skyWalk.characterConnection then
             skyWalk.characterConnection:Disconnect()
             skyWalk.characterConnection = nil
