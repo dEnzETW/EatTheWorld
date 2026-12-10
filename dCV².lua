@@ -3010,7 +3010,7 @@ do
     battleLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
     battleLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
-    local BATTLE_OFF = toggleOffColor
+    local BATTLE_OFF = Color3.fromRGB(54, 52, 76)
     -- Target Grab: MountEiger PlayerGrab one-shot behavior, embedded under Battle.
     do
         local targetGrabEnabled = false
