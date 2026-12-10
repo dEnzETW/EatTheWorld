@@ -2989,8 +2989,6 @@ runtimeBlock.Parent = statusContent
 -- Battle folder: same scoped accordion construction pattern as Defense.
 do
     local BATTLE_ACCENT = Color3.fromRGB(174, 105, 65)
-    local LocalPlayer = player
-    local grabPlayerUI = nil
     local battleHeader, battleButton = makeAccordionHeader("Battle", 4, "Battle", false)
     battleHeader.BackgroundColor3 = BATTLE_ACCENT
     battleButton.BackgroundColor3 = BATTLE_ACCENT
@@ -3012,7 +3010,7 @@ do
     battleLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
     battleLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
-    -- Target Grab: MountEiger PlayerGrab panel, initialized only when toggled ON.
+    -- Target Grab: loader-isolation stage only (no MountEiger runtime yet).
     local targetGrabEnabled = false
     local targetGrabButton = Instance.new("TextButton")
     targetGrabButton.Name = "TargetGrabButton"
@@ -3028,15 +3026,16 @@ do
     targetGrabButton.Parent = battleContent
     Instance.new("UICorner", targetGrabButton).CornerRadius = UDim.new(0, 7)
 
--- PlayerGrab | replaces the former TP Slam UI/process.
 local function CreatePlayerGrabUI()
+    -- Resolve PlayerGui only when Target Grab is switched ON.
+    local LocalPlayer = player
+    local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
     if grabPlayerUI then
         pcall(function() grabPlayerUI:Destroy() end)
         grabPlayerUI = nil
     end
 
     local GUI_NAME = "dEnzCreator_PlayerGrab_MANUAL"
-    local PlayerGui = player:WaitForChild("PlayerGui")
     local GRAB_RADIUS_GAP = 1.0 -- clear space between the two character body bounds
     local C = {
         bg = Color3.fromRGB(24, 24, 48),
@@ -3046,7 +3045,7 @@ local function CreatePlayerGrabUI()
         on = BATTLE_ACCENT,
         off = Color3.fromRGB(75, 75, 112),
         text = Color3.fromRGB(247, 246, 255),
-        muted = Color3.fromRGB(190, 197, 220),
+        muted = Color3.fromRGB(180, 180, 195),
         stroke = Color3.fromRGB(139, 115, 217),
         warn = Color3.fromRGB(255, 180, 90),
         execute = Color3.fromRGB(30, 145, 88),
@@ -3389,21 +3388,38 @@ local function CreatePlayerGrabUI()
     return gui
 end
 
-local function TogglePlayerGrabUI(enabled)
-    if enabled then
-        if not grabPlayerUI then CreatePlayerGrabUI() end
-    elseif grabPlayerUI then
-        local oldGui = grabPlayerUI
-        grabPlayerUI = nil
-        pcall(function() oldGui:Destroy() end)
+    local function TogglePlayerGrabUI(enabled)
+        if enabled then
+            if grabPlayerUI then return true end
+            local ok, result = pcall(CreatePlayerGrabUI)
+            if not ok then
+                warn("[dEnzCreator] Target Grab UI failed: " .. tostring(result))
+                if grabPlayerUI then
+                    pcall(function() grabPlayerUI:Destroy() end)
+                    grabPlayerUI = nil
+                end
+                return false
+            end
+            return true
+        elseif grabPlayerUI then
+            local oldGui = grabPlayerUI
+            grabPlayerUI = nil
+            pcall(function() oldGui:Destroy() end)
+        end
+        return true
     end
-end
+
     targetGrabButton.Activated:Connect(function()
-        targetGrabEnabled = not targetGrabEnabled
+        local nextState = not targetGrabEnabled
+        if not TogglePlayerGrabUI(nextState) then
+            targetGrabEnabled = false
+            targetGrabButton.BackgroundColor3 = Color3.fromRGB(54, 52, 76)
+            return
+        end
+        targetGrabEnabled = nextState
         targetGrabButton.BackgroundColor3 = targetGrabEnabled
             and BATTLE_ACCENT
             or Color3.fromRGB(54, 52, 76)
-        TogglePlayerGrabUI(targetGrabEnabled)
     end)
 
     local battleExpanded = false
