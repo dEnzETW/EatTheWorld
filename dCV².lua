@@ -3310,7 +3310,7 @@ do
     end)
 
     -- SkyWalk: adapted from MountEiger's GELUT V13 implementation.
-    -- Saves the activation pivot, moves the character 7000 studs upward,
+    -- Saves the activation pivot, moves the character 6000 studs upward,
     -- creates a transparent walkable platform, and restores the saved pivot on OFF.
     local skyWalk = {
         enabled = false,
@@ -3319,7 +3319,7 @@ do
         heartbeat = nil,
         characterConnection = nil,
         button = nil,
-        teleportHeight = 7000,
+        teleportHeight = 6000,
     }
 
     skyWalk.button = Instance.new("TextButton")
