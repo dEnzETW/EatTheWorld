@@ -2989,8 +2989,6 @@ runtimeBlock.Parent = statusContent
 -- Battle folder: same scoped accordion construction pattern as Defense.
 do
     local BATTLE_ACCENT = Color3.fromRGB(174, 105, 65)
-    local CoreGui = game:GetService("CoreGui")
-    local PlayerGui = player:WaitForChild("PlayerGui")
     local LocalPlayer = player
     local grabPlayerUI = nil
     local battleHeader, battleButton = makeAccordionHeader("Battle", 4, "Battle", false)
@@ -3038,6 +3036,7 @@ local function CreatePlayerGrabUI()
     end
 
     local GUI_NAME = "dEnzCreator_PlayerGrab_MANUAL"
+    local PlayerGui = player:WaitForChild("PlayerGui")
     local GRAB_RADIUS_GAP = 1.0 -- clear space between the two character body bounds
     local C = {
         bg = Color3.fromRGB(24, 24, 48),
@@ -3063,18 +3062,15 @@ local function CreatePlayerGrabUI()
         make("UICorner", {CornerRadius = UDim.new(0, radius)}, obj)
     end
 
-    pcall(function()
-        local old = CoreGui:FindFirstChild(GUI_NAME) or PlayerGui:FindFirstChild(GUI_NAME)
-        if old then old:Destroy() end
-    end)
+    local old = PlayerGui:FindFirstChild(GUI_NAME)
+    if old then old:Destroy() end
 
     local gui = Instance.new("ScreenGui")
     gui.Name = GUI_NAME
     gui.ResetOnSpawn = false
     gui.IgnoreGuiInset = true
     gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    local parentOK = pcall(function() gui.Parent = CoreGui end)
-    if not parentOK or not gui.Parent then gui.Parent = PlayerGui end
+    gui.Parent = PlayerGui
 
     -- Match the TP Grab panel dimensions exactly: 150 x 245 px.
     local panel = make("Frame", {
