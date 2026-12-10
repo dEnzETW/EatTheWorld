@@ -3010,6 +3010,8 @@ do
     battleLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
     battleLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
+    -- Isolate Target Grab from the main chunk and guard setup errors so the main panel can still load.
+    xpcall(function()
     local BATTLE_OFF = Color3.fromRGB(54, 52, 76)
     -- Target Grab: MountEiger PlayerGrab one-shot behavior, embedded under Battle.
     do
@@ -3341,6 +3343,8 @@ do
         end)
     end
 
+
+    end)()
 
     local battleExpanded = false
     battleContent:SetAttribute("Expanded", false)
