@@ -2986,6 +2986,8 @@ runtimeBlock.TextXAlignment = Enum.TextXAlignment.Left
 runtimeBlock.TextYAlignment = Enum.TextYAlignment.Center
 runtimeBlock.Parent = statusContent
 
+local toggleOffColor = Color3.fromRGB(54, 52, 76)
+
 -- Battle folder: muted copper accent, placed directly below Status.
 local BATTLE_ACCENT = Color3.fromRGB(174, 105, 65)
 local battleFolderHeader, battleFolderButton = makeAccordionHeader("Battle", 4, "Battle", false)
@@ -3009,13 +3011,6 @@ battleLayout.CellPadding = UDim2.fromOffset(4, 4)
 battleLayout.FillDirectionMaxCells = 2
 battleLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 battleLayout.VerticalAlignment = Enum.VerticalAlignment.Top
-
-local battleExpanded = false
-battleFolderButton.Activated:Connect(function()
-    battleExpanded = not battleExpanded
-    battleContent.Visible = battleExpanded
-    battleFolderButton.Text = battleExpanded and "-" or "+"
-end)
 
 -- Target Grab: MountEiger PlayerGrab one-shot behavior, embedded under Battle.
 do
@@ -3121,6 +3116,14 @@ do
             PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3),
             PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
         }, list)
+
+        local reopen = makeTargetObject("TextButton", {
+            Name = "ReopenTargetGrab", Position = UDim2.fromOffset(18, 70),
+            Size = UDim2.fromOffset(92, 28), BackgroundColor3 = Color3.fromRGB(37, 39, 62),
+            BorderSizePixel = 0, Text = "Target Grab", TextColor3 = Color3.new(1, 1, 1),
+            Font = Enum.Font.GothamBold, TextSize = 10, Visible = false,
+        }, screen)
+        Instance.new("UICorner", reopen).CornerRadius = UDim.new(0, 8)
 
         local execute = makeTargetObject("TextButton", {
             Name = "ExecuteTargetGrab", AnchorPoint = Vector2.new(1, 0),
@@ -3277,12 +3280,31 @@ do
         trackTargetGrab(refresh.Activated:Connect(refreshPlayers))
         trackTargetGrab(execute.Activated:Connect(executeOnce))
         trackTargetGrab(close.Activated:Connect(function()
-            targetGrabEnabled = false
-            screen:Destroy()
-            targetGrabGui = nil
-            clearTargetGrabConnections()
-            if targetGrabButton and targetGrabButton.Parent then
-                targetGrabButton.BackgroundColor3 = toggleOffColor
+            panel.Visible = false
+            reopen.Visible = true
+        end))
+        trackTargetGrab(reopen.Activated:Connect(function()
+            panel.Visible = true
+            reopen.Visible = false
+        end))
+
+        -- Same draggable header behavior as MountEiger PlayerGrab.
+        local dragging, dragStart, startPosition = false, nil, nil
+        trackTargetGrab(header.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragStart = input.Position
+                startPosition = panel.Position
+                trackTargetGrab(input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then dragging = false end
+                end))
+            end
+        end))
+        trackTargetGrab(UserInputService.InputChanged:Connect(function(input)
+            if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                local delta = input.Position - dragStart
+                panel.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X,
+                    startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
             end
         end))
         trackTargetGrab(Players.PlayerAdded:Connect(refreshPlayers))
@@ -3344,7 +3366,6 @@ controlsLayout.CellPadding = UDim2.fromOffset(4, 4)
 controlsLayout.FillDirectionMaxCells = 2
 controlsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 controlsLayout.VerticalAlignment = Enum.VerticalAlignment.Top
-local toggleOffColor = Color3.fromRGB(54, 52, 76)
 local characterFolderHeader, characterFolderButton = makeAccordionHeader("Character", 8, "Character", false)
 local CHARACTER_ACCENT = Color3.fromRGB(202, 158, 54) -- gold/yellow category color
 characterFolderHeader.BackgroundColor3 = CHARACTER_ACCENT
@@ -5116,9 +5137,16 @@ local glitchModeToggle = makeToggle("Glitch Mode", 4, AUTO_ACCENT, false, functi
         on and "Grab > Eat 1 > Eat 2 > Throw + Clockwise Spiral" or "disabled")
 end)
 local controlsExpanded = false
+local battleExpanded = false
 characterExpanded = false
 local statusExpanded = false
 minimized = false
+
+battleFolderButton.Activated:Connect(function()
+    battleExpanded = not battleExpanded
+    battleContent.Visible = battleExpanded
+    battleFolderButton.Text = battleExpanded and "-" or "+"
+end)
 
 characterFolderButton.Activated:Connect(function()
     characterExpanded = not characterExpanded
@@ -5143,6 +5171,8 @@ minimize.Activated:Connect(function()
     minimized = not minimized
     autoFolderHeader.Visible = not minimized
     controlsContent.Visible = not minimized and controlsExpanded
+    battleFolderHeader.Visible = not minimized
+    battleContent.Visible = not minimized and battleExpanded
     characterFolderHeader.Visible = not minimized
     characterContent.Visible = not minimized and characterExpanded
     setESPPanelVisible(not minimized and characterExpanded)
