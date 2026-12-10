@@ -2989,6 +2989,10 @@ runtimeBlock.Parent = statusContent
 -- Battle folder: same scoped accordion construction pattern as Defense.
 do
     local BATTLE_ACCENT = Color3.fromRGB(174, 105, 65)
+    local CoreGui = game:GetService("CoreGui")
+    local PlayerGui = player:WaitForChild("PlayerGui")
+    local LocalPlayer = player
+    local grabPlayerUI = nil
     local battleHeader, battleButton = makeAccordionHeader("Battle", 4, "Battle", false)
     battleHeader.BackgroundColor3 = BATTLE_ACCENT
     battleButton.BackgroundColor3 = BATTLE_ACCENT
@@ -3010,9 +3014,8 @@ do
     battleLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
     battleLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
-    -- Target Grab: loader-isolation stage only (no MountEiger runtime yet).
+    -- Target Grab: MountEiger PlayerGrab panel, initialized only when toggled ON.
     local targetGrabEnabled = false
-    local targetGrabGui = nil
     local targetGrabButton = Instance.new("TextButton")
     targetGrabButton.Name = "TargetGrabButton"
     targetGrabButton.LayoutOrder = 1
@@ -3027,221 +3030,384 @@ do
     targetGrabButton.Parent = battleContent
     Instance.new("UICorner", targetGrabButton).CornerRadius = UDim.new(0, 7)
 
-    local function closeTargetGrabPanel()
-        if targetGrabGui then
-            pcall(function() targetGrabGui:Destroy() end)
-            targetGrabGui = nil
-        end
+-- PlayerGrab | replaces the former TP Slam UI/process.
+local function CreatePlayerGrabUI()
+    if grabPlayerUI then
+        pcall(function() grabPlayerUI:Destroy() end)
+        grabPlayerUI = nil
     end
 
-    local function createTargetGrabPanel()
-        closeTargetGrabPanel()
+    local GUI_NAME = "dEnzCreator_PlayerGrab_MANUAL"
+    local GRAB_RADIUS_GAP = 1.0 -- clear space between the two character body bounds
+    local C = {
+        bg = Color3.fromRGB(24, 24, 48),
+        panel = Color3.fromRGB(24, 24, 48),
+        header = Color3.fromRGB(39, 39, 69),
+        row = Color3.fromRGB(48, 48, 79),
+        on = BATTLE_ACCENT,
+        off = Color3.fromRGB(75, 75, 112),
+        text = Color3.fromRGB(247, 246, 255),
+        muted = Color3.fromRGB(190, 197, 220),
+        stroke = Color3.fromRGB(139, 115, 217),
+        warn = Color3.fromRGB(255, 180, 90),
+        execute = Color3.fromRGB(30, 145, 88),
+    }
 
-        local gui = Instance.new("ScreenGui")
-        gui.Name = "dEnzCreator_TargetGrab_PlayerList"
-        gui.ResetOnSpawn = false
-        gui.IgnoreGuiInset = true
-        gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-        gui.Parent = player:WaitForChild("PlayerGui")
-        targetGrabGui = gui
+    local function make(className, props, parentObject)
+        local obj = Instance.new(className)
+        for key, value in pairs(props) do obj[key] = value end
+        obj.Parent = parentObject
+        return obj
+    end
+    local function round(obj, radius)
+        make("UICorner", {CornerRadius = UDim.new(0, radius)}, obj)
+    end
 
-        local panel = Instance.new("Frame")
-        panel.Name = "PlayerGrabPanel"
-        panel.Size = UDim2.fromOffset(150, 245)
-        panel.Position = UDim2.new(0, 18, 0.27, 0)
-        panel.BackgroundColor3 = Color3.fromRGB(24, 24, 48)
-        panel.BorderSizePixel = 0
-        panel.Parent = gui
-        Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
+    pcall(function()
+        local old = CoreGui:FindFirstChild(GUI_NAME) or PlayerGui:FindFirstChild(GUI_NAME)
+        if old then old:Destroy() end
+    end)
 
-        local header = Instance.new("Frame")
-        header.Size = UDim2.new(1, 0, 0, 32)
-        header.BackgroundColor3 = Color3.fromRGB(39, 39, 69)
-        header.BorderSizePixel = 0
-        header.Parent = panel
-        Instance.new("UICorner", header).CornerRadius = UDim.new(0, 9)
+    local gui = Instance.new("ScreenGui")
+    gui.Name = GUI_NAME
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    local parentOK = pcall(function() gui.Parent = CoreGui end)
+    if not parentOK or not gui.Parent then gui.Parent = PlayerGui end
 
-        local title = Instance.new("TextLabel")
-        title.BackgroundTransparency = 1
-        title.Position = UDim2.fromOffset(9, 0)
-        title.Size = UDim2.new(1, -42, 1, 0)
-        title.Font = Enum.Font.GothamBold
-        title.Text = "Target Grab"
-        title.TextColor3 = Color3.fromRGB(247, 246, 255)
-        title.TextSize = 11
-        title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Parent = header
+    -- Match the TP Grab panel dimensions exactly: 150 x 245 px.
+    local panel = make("Frame", {
+        Name = "PlayerGrabPanel",
+        Size = UDim2.fromOffset(150, 245),
+        Position = UDim2.new(0, 18, 0.27, 0),
+        BackgroundColor3 = C.panel,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+    }, gui)
+    round(panel, 11)
+    make("UIStroke", {Color = C.stroke, Thickness = 2, Transparency = 0.12}, panel)
 
-        local close = Instance.new("TextButton")
-        close.Position = UDim2.new(1, -28, 0, 4)
-        close.Size = UDim2.fromOffset(24, 24)
-        close.BackgroundColor3 = Color3.fromRGB(75, 75, 112)
-        close.BorderSizePixel = 0
-        close.Text = "Ã—"
-        close.TextColor3 = Color3.fromRGB(247, 246, 255)
-        close.Font = Enum.Font.GothamBold
-        close.TextSize = 15
-        close.Parent = header
-        Instance.new("UICorner", close).CornerRadius = UDim.new(0, 6)
+    local header = make("Frame", {
+        Name = "Header", Size = UDim2.new(1, 0, 0, 34),
+        BackgroundColor3 = C.header, BorderSizePixel = 0, Active = true,
+    }, panel)
+    round(header, 10)
+    make("Frame", {
+        Position = UDim2.new(0, 0, 1, -9), Size = UDim2.new(1, 0, 0, 9),
+        BackgroundColor3 = C.header, BorderSizePixel = 0,
+    }, header)
+    make("TextLabel", {
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 0),
+        Size = UDim2.new(1, -48, 1, 0), Font = Enum.Font.GothamBold,
+        Text = "PlayerGrab", TextColor3 = C.text, TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, header)
+    local close = make("TextButton", {
+        Position = UDim2.new(1, -31, 0, 5), Size = UDim2.fromOffset(25, 25),
+        BackgroundColor3 = C.row, BorderSizePixel = 0, Text = "Ã—",
+        TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 16,
+    }, header)
+    round(close, 7)
 
-        local status = Instance.new("TextLabel")
-        status.BackgroundTransparency = 1
-        status.Position = UDim2.fromOffset(8, 36)
-        status.Size = UDim2.new(1, -16, 0, 18)
-        status.Font = Enum.Font.Gotham
-        status.Text = "Choose one player"
-        status.TextColor3 = Color3.fromRGB(190, 190, 210)
-        status.TextSize = 9
-        status.TextXAlignment = Enum.TextXAlignment.Left
-        status.Parent = panel
+    local status = make("TextLabel", {
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(7, 36),
+        Size = UDim2.new(1, -14, 0, 17), Font = Enum.Font.Gotham,
+        Text = "OFF | Choose a player", TextColor3 = C.muted, TextSize = 9,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    }, panel)
+    local refresh = make("TextButton", {
+        Position = UDim2.new(1, -53, 0, 54), Size = UDim2.fromOffset(46, 20),
+        BackgroundColor3 = C.row, BorderSizePixel = 0, Text = "Refresh",
+        TextColor3 = C.text, Font = Enum.Font.GothamMedium, TextSize = 9,
+    }, panel)
+    round(refresh, 6)
+    local list = make("ScrollingFrame", {
+        Name = "PlayerList", Position = UDim2.fromOffset(8, 78),
+        Size = UDim2.new(1, -16, 0, 157), BackgroundColor3 = C.row,
+        BackgroundTransparency = 0, BorderSizePixel = 0,
+        ScrollBarThickness = 2, ScrollBarImageColor3 = C.muted,
+        CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    }, panel)
+    round(list, 6)
+    local listLayout = make("UIListLayout", {
+        Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder,
+    }, list)
+    make("UIPadding", {
+        PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3),
+        PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
+    }, list)
 
-        local refresh = Instance.new("TextButton")
-        refresh.Position = UDim2.new(1, -53, 0, 56)
-        refresh.Size = UDim2.fromOffset(45, 20)
-        refresh.BackgroundColor3 = Color3.fromRGB(48, 48, 79)
-        refresh.BorderSizePixel = 0
-        refresh.Text = "Refresh"
-        refresh.TextColor3 = Color3.fromRGB(247, 246, 255)
-        refresh.Font = Enum.Font.GothamMedium
-        refresh.TextSize = 9
-        refresh.Parent = panel
-        Instance.new("UICorner", refresh).CornerRadius = UDim.new(0, 5)
+    -- Fixed floating Grab control: black translucent circle, oversized silver gesture icon,
+    -- and dEnzCreator-purple double ring. Position is intentionally locked.
+    local grabPurple = Color3.fromRGB(157, 105, 255)
+    local floatingOuterRing = make("Frame", {
+        Name = "FloatingGrabOuterPurpleRing", AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -8, 0.24, 0), Size = UDim2.fromOffset(56, 56),
+        BackgroundTransparency = 1, BorderSizePixel = 0,
+        ZIndex = 19, Active = false, Selectable = false,
+    }, gui)
+    round(floatingOuterRing, 28)
+    make("UIStroke", {
+        Color = grabPurple, Thickness = 2, Transparency = 0.08,
+    }, floatingOuterRing)
 
-        local list = Instance.new("ScrollingFrame")
-        list.Name = "PlayerList"
-        list.Position = UDim2.fromOffset(8, 81)
-        list.Size = UDim2.new(1, -16, 0, 156)
-        list.BackgroundColor3 = Color3.fromRGB(48, 48, 79)
-        list.BorderSizePixel = 0
-        list.ScrollBarThickness = 2
-        list.CanvasSize = UDim2.new()
-        list.AutomaticCanvasSize = Enum.AutomaticSize.Y
-        list.Parent = panel
-        Instance.new("UICorner", list).CornerRadius = UDim.new(0, 6)
+    local floating = make("TextButton", {
+        Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
+        BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.30,
+        BorderSizePixel = 0, Text = "ðŸ–•",
+        TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.GothamBlack,
+        TextSize = 43, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
+    }, floatingOuterRing)
+    round(floating, 25)
+    make("UIStroke", {
+        Color = grabPurple, Thickness = 2, Transparency = 0,
+    }, floating)
 
-        local layout = Instance.new("UIListLayout")
-        layout.Padding = UDim.new(0, 3)
-        layout.SortOrder = Enum.SortOrder.LayoutOrder
-        layout.Parent = list
+    local reopen = make("TextButton", {
+        Name = "ReopenPlayerGrab", Position = UDim2.fromOffset(18, 70),
+        Size = UDim2.fromOffset(92, 28), BackgroundColor3 = C.header,
+        BorderSizePixel = 0, Text = "PlayerGrab", TextColor3 = C.text,
+        Font = Enum.Font.GothamBold, TextSize = 10, Visible = false,
+    }, gui)
+    round(reopen, 8)
 
-        local padding = Instance.new("UIPadding")
-        padding.PaddingTop = UDim.new(0, 3)
-        padding.PaddingLeft = UDim.new(0, 3)
-        padding.PaddingRight = UDim.new(0, 3)
-        padding.Parent = list
-
-        local selectedPlayer = nil
-        local rowButtons = {}
-
-        local function selectPlayer(target)
-            selectedPlayer = target
-            for userId, button in pairs(rowButtons) do
-                local active = target ~= nil and userId == target.UserId
-                if button and button.Parent then
-                    button.Text = active and "ON" or "OFF"
-                    button.BackgroundColor3 = active
-                        and Color3.fromRGB(54, 218, 139)
-                        or Color3.fromRGB(75, 75, 112)
-                end
+    local selectedTarget, rowButtons = nil, {}
+    local busy = false
+    local runGeneration = 0
+    local lastGrabAt = 0
+    local GRAB_DEBOUNCE = 0.25
+    local connections = {}
+    local function track(connection)
+        table.insert(connections, connection)
+        return connection
+    end
+    local function setStatus(message, color)
+        if status and status.Parent then
+            status.Text = message
+            status.TextColor3 = color or C.muted
+        end
+    end
+    local function setTarget(player)
+        selectedTarget = player
+        for userId, button in pairs(rowButtons) do
+            if button and button.Parent then
+                local active = player and userId == player.UserId
+                button.BackgroundColor3 = active and C.on or C.off
+                button.Text = active and "ON" or "OFF"
             end
-            status.Text = target and ("Target: @" .. target.Name) or "Choose one player"
+        end
+        if player then setStatus("Target: @" .. player.Name, C.on)
+        else setStatus("OFF | Choose a player", C.muted) end
+    end
+    local function getAliveCharacter(player)
+        local char = player and player.Character
+        if not char then return nil, nil, nil end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not hum or not root or hum.Health <= 0 then return nil, nil, nil end
+        return char, hum, root
+    end
+
+    local function executeOnce()
+        if busy then setStatus("Grab request is processing", C.warn); return end
+        if os.clock() - lastGrabAt < GRAB_DEBOUNCE then
+            setStatus("Short cooldown | select target again", C.warn)
+            return
+        end
+        local target = selectedTarget
+        if not target or target.Parent ~= Players then
+            setStatus("Turn ON one player first", C.warn); return
+        end
+        local myChar, myHum, myRoot = getAliveCharacter(LocalPlayer)
+        local targetChar, targetHum, targetRoot = getAliveCharacter(target)
+        if not myChar or not myHum or not myRoot or not targetChar or not targetHum or not targetRoot then
+            setStatus("Your character / target is not ready", C.warn); return
         end
 
-        local function refreshPlayers()
-            for _, child in ipairs(list:GetChildren()) do
-                if child:IsA("GuiObject") and child ~= layout and child ~= padding then
-                    child:Destroy()
-                end
-            end
-            rowButtons = {}
-            local roster = {}
-            for _, otherPlayer in ipairs(Players:GetPlayers()) do
-                if otherPlayer ~= player then
-                    table.insert(roster, otherPlayer)
-                end
-            end
-            table.sort(roster, function(a, b)
-                return a.Name:lower() < b.Name:lower()
-            end)
-
-            if selectedPlayer and selectedPlayer.Parent ~= Players then
-                selectedPlayer = nil
-            end
-
-            if #roster == 0 then
-                local empty = Instance.new("TextLabel")
-                empty.Size = UDim2.new(1, -4, 0, 26)
-                empty.BackgroundTransparency = 1
-                empty.Text = "No other players"
-                empty.TextColor3 = Color3.fromRGB(190, 190, 210)
-                empty.Font = Enum.Font.Gotham
-                empty.TextSize = 9
-                empty.Parent = list
-                selectPlayer(nil)
-                return
-            end
-
-            for index, otherPlayer in ipairs(roster) do
-                local row = Instance.new("Frame")
-                row.Size = UDim2.new(1, -4, 0, 29)
-                row.BackgroundColor3 = Color3.fromRGB(39, 39, 69)
-                row.BorderSizePixel = 0
-                row.LayoutOrder = index
-                row.Parent = list
-                Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
-
-                local name = Instance.new("TextLabel")
-                name.BackgroundTransparency = 1
-                name.Position = UDim2.fromOffset(6, 0)
-                name.Size = UDim2.new(1, -48, 1, 0)
-                name.Font = Enum.Font.GothamMedium
-                name.Text = otherPlayer.DisplayName .. "  (@" .. otherPlayer.Name .. ")"
-                name.TextColor3 = Color3.fromRGB(247, 246, 255)
-                name.TextSize = 9
-                name.TextTruncate = Enum.TextTruncate.AtEnd
-                name.TextXAlignment = Enum.TextXAlignment.Left
-                name.Parent = row
-
-                local choose = Instance.new("TextButton")
-                choose.Position = UDim2.new(1, -39, 0, 3)
-                choose.Size = UDim2.fromOffset(33, 23)
-                choose.BackgroundColor3 = selectedPlayer == otherPlayer
-                    and Color3.fromRGB(54, 218, 139)
-                    or Color3.fromRGB(75, 75, 112)
-                choose.BorderSizePixel = 0
-                choose.Text = selectedPlayer == otherPlayer and "ON" or "OFF"
-                choose.TextColor3 = Color3.fromRGB(247, 246, 255)
-                choose.Font = Enum.Font.GothamBold
-                choose.TextSize = 9
-                choose.Parent = row
-                Instance.new("UICorner", choose).CornerRadius = UDim.new(0, 10)
-                rowButtons[otherPlayer.UserId] = choose
-                choose.Activated:Connect(function()
-                    selectPlayer(selectedPlayer == otherPlayer and nil or otherPlayer)
-                end)
-            end
-            selectPlayer(selectedPlayer)
+        local characterEvents = myChar:FindFirstChild("Events")
+        local remoteGrab = characterEvents and characterEvents:FindFirstChild("Grab")
+        local localEvents = ReplicatedStorage:FindFirstChild("LocalEvents")
+        local localGrab = localEvents and localEvents:FindFirstChild("Grab")
+        local useRemote = remoteGrab and remoteGrab:IsA("RemoteEvent")
+        local useLocal = localGrab and localGrab:IsA("BindableEvent")
+        if not useRemote and not useLocal then
+            setStatus("Grab event not found", C.warn); return
         end
 
-        refresh.Activated:Connect(refreshPlayers)
-        close.Activated:Connect(function()
-            targetGrabEnabled = false
-            targetGrabButton.BackgroundColor3 = Color3.fromRGB(54, 52, 76)
-            closeTargetGrabPanel()
+        -- 360-degree placement: choose a fresh horizontal angle on every press.
+        -- Keep a 1-stud clear gap between the projected body bounds, regardless of direction.
+        local angle = math.random() * (math.pi * 2)
+        local radial = Vector3.new(math.cos(angle), 0, math.sin(angle))
+        local function projectedHalfExtent(size, direction)
+            return (math.abs(direction.X) * size.X + math.abs(direction.Z) * size.Z) * 0.5
+        end
+        local bodyDistance = projectedHalfExtent(targetRoot.Size, radial)
+            + projectedHalfExtent(myRoot.Size, radial)
+            + GRAB_RADIUS_GAP
+        local destination = targetRoot.Position + radial * bodyDistance
+        local targetFootY = targetRoot.Position.Y - targetHum.HipHeight - (targetRoot.Size.Y * 0.5)
+        local myStandingHeight = myHum.HipHeight + (myRoot.Size.Y * 0.5)
+        local desiredPosition = Vector3.new(destination.X, targetFootY + myStandingHeight, destination.Z)
+        local desiredCFrame = CFrame.lookAt(desiredPosition, targetRoot.Position, Vector3.yAxis)
+        local pivotRelativeToRoot = myRoot.CFrame:ToObjectSpace(myChar:GetPivot())
+        local desiredPivot = desiredCFrame * pivotRelativeToRoot
+
+        runGeneration += 1
+        local thisRun = runGeneration
+        busy = true
+        lastGrabAt = os.clock()
+        setStatus("360Â° positioning | @" .. target.Name, C.on)
+        local moved, moveError = pcall(function() myChar:PivotTo(desiredPivot) end)
+        if not moved then
+            busy = false
+            setStatus("Teleport positioning failed: " .. tostring(moveError), C.warn)
+            return
+        end
+
+        -- One-shot action: random 360Â° placement at a 1-stud body gap, then Grab.
+        -- No origin save, return teleport, wait loop, follow loop, or automatic retry.
+        if thisRun ~= runGeneration or not gui.Parent then busy = false; return end
+        local fired, fireError = pcall(function()
+            if useRemote then
+                remoteGrab:FireServer(false, false, true)
+            else
+                localGrab:Fire()
+            end
         end)
-        refreshPlayers()
+        busy = false
+        if fired then
+            local path = useRemote and "Character.Events RemoteEvent" or "LocalEvents BindableEvent fallback"
+            setStatus("Grab sent | @" .. target.Name .. " (" .. path .. ")", useRemote and C.on or C.warn)
+        else
+            setStatus("Grab trigger failed: " .. tostring(fireError), C.warn)
+        end
     end
 
+    local function updatePanelHeight()
+        -- Fixed outer dimensions match TP Grab; the player list scrolls when needed.
+        panel.Size = UDim2.fromOffset(150, 245)
+        list.Size = UDim2.new(1, -16, 0, 157)
+        list.CanvasPosition = Vector2.new(0, 0)
+    end
+
+    local function refreshPlayers()
+        for _, child in ipairs(list:GetChildren()) do
+            if child ~= listLayout and not child:IsA("UIPadding") and child:IsA("GuiObject") then
+                child:Destroy()
+            end
+        end
+        rowButtons = {}
+        local roster, seenUserIds = {}, {}
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer and not seenUserIds[player.UserId] then
+                seenUserIds[player.UserId] = true
+                table.insert(roster, player)
+            end
+        end
+        table.sort(roster, function(a, b)
+            local an, bn = a.Name:lower(), b.Name:lower()
+            if an == bn then return a.UserId < b.UserId end
+            return an < bn
+        end)
+        if selectedTarget and selectedTarget.Parent ~= Players then selectedTarget = nil end
+        updatePanelHeight()
+        if #roster == 0 then
+            make("TextLabel", {
+                Name = "EmptyLabel", Size = UDim2.new(1, -4, 0, 24),
+                BackgroundTransparency = 1, Text = "No other players",
+                TextColor3 = C.muted, Font = Enum.Font.Gotham, TextSize = 9,
+            }, list)
+            setTarget(nil)
+            return
+        end
+        for index, player in ipairs(roster) do
+            local row = make("Frame", {
+                Name = "Player_" .. player.UserId, Size = UDim2.new(1, -4, 0, 29),
+                BackgroundColor3 = C.row, BorderSizePixel = 0, LayoutOrder = index,
+            }, list)
+            round(row, 6)
+            make("TextLabel", {
+                BackgroundTransparency = 1, Position = UDim2.fromOffset(7, 0),
+                Size = UDim2.new(1, -49, 1, 0), Font = Enum.Font.GothamMedium,
+                Text = player.DisplayName .. "  (@" .. player.Name .. ")",
+                TextColor3 = C.text, TextSize = 9,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left,
+            }, row)
+            local toggle = make("TextButton", {
+                Position = UDim2.new(1, -40, 0, 3), Size = UDim2.fromOffset(34, 23),
+                BackgroundColor3 = selectedTarget == player and C.on or C.off,
+                BorderSizePixel = 0, Text = selectedTarget == player and "ON" or "OFF",
+                TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 9,
+                AutoButtonColor = true,
+            }, row)
+            round(toggle, 12)
+            rowButtons[player.UserId] = toggle
+            track(toggle.Activated:Connect(function()
+                if selectedTarget == player then setTarget(nil) else setTarget(player) end
+            end))
+        end
+        if selectedTarget then setStatus("Target: @" .. selectedTarget.Name, C.on)
+        else setStatus("OFF | Choose a player", C.muted) end
+    end
+
+    track(refresh.Activated:Connect(refreshPlayers))
+    track(floating.Activated:Connect(executeOnce))
+    track(close.Activated:Connect(function() panel.Visible = false; reopen.Visible = true end))
+    track(reopen.Activated:Connect(function() panel.Visible = true; reopen.Visible = false end))
+
+    -- The player panel header remains draggable; the floating EXEC button stays fixed.
+    local dragging, dragStart, startPosition = false, nil, nil
+    track(header.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPosition = panel.Position
+            track(input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end))
+        end
+    end))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            panel.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X,
+                startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
+        end
+    end))
+    track(gui.Destroying:Connect(function()
+        runGeneration += 1
+        busy = false
+        selectedTarget = nil
+        for _, connection in ipairs(connections) do
+            if connection and connection.Connected then pcall(function() connection:Disconnect() end) end
+        end
+        table.clear(connections)
+    end))
+
+    refreshPlayers()
+    grabPlayerUI = gui
+    return gui
+end
+
+local function TogglePlayerGrabUI(enabled)
+    if enabled then
+        if not grabPlayerUI then CreatePlayerGrabUI() end
+    elseif grabPlayerUI then
+        local oldGui = grabPlayerUI
+        grabPlayerUI = nil
+        pcall(function() oldGui:Destroy() end)
+    end
+end
     targetGrabButton.Activated:Connect(function()
         targetGrabEnabled = not targetGrabEnabled
         targetGrabButton.BackgroundColor3 = targetGrabEnabled
             and BATTLE_ACCENT
             or Color3.fromRGB(54, 52, 76)
-        if targetGrabEnabled then
-            createTargetGrabPanel()
-        else
-            closeTargetGrabPanel()
-        end
+        TogglePlayerGrabUI(targetGrabEnabled)
     end)
 
     local battleExpanded = false
