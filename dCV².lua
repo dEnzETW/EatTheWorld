@@ -1,3 +1,5 @@
+-- dEnzCreator V2 - Defense integration update
+-- Added: MountEiger AntiGrab (escape behavior), preserving existing Defense modules.
 print("[dEnzCreator] Loader entered.")
 local WHITELIST_URL =
     "https://raw.githubusercontent.com/dEnzETW/EatTheWorld/refs/heads/main/WhiteList.lua"
@@ -3708,6 +3710,125 @@ do
         gravityLock.setEnabled(not gravityLock.enabled)
     end)
 
+    -- AntiGrab: retain MountEiger's escape behavior. When another living player
+    -- comes within 20 studs, move the local character to a randomized horizontal
+    -- position 120-260 studs away. Recent destinations are avoided to reduce repeats.
+    local antiGrab = {
+        enabled = false,
+        busy = false,
+        lastAt = 0,
+        recentPositions = {},
+        connection = nil,
+        button = nil,
+        triggerDistance = 20,
+        cooldown = 0.15,
+        minRadius = 120,
+        maxRadius = 260,
+        recentLimit = 6,
+    }
+
+    antiGrab.button = Instance.new("TextButton")
+    antiGrab.button.Name = "AntiGrabToggle"
+    antiGrab.button.LayoutOrder = 8
+    antiGrab.button.Size = UDim2.new(0.5, -2, 0, 25)
+    antiGrab.button.BackgroundColor3 = toggleOffColor
+    antiGrab.button.BorderSizePixel = 0
+    antiGrab.button.Text = "AntiGrab"
+    antiGrab.button.TextColor3 = Color3.new(1, 1, 1)
+    antiGrab.button.TextSize = 9
+    antiGrab.button.Font = Enum.Font.GothamSemibold
+    antiGrab.button.TextWrapped = true
+    antiGrab.button.Parent = defenseContent
+    Instance.new("UICorner", antiGrab.button).CornerRadius = UDim.new(0, 7)
+
+    antiGrab.choosePosition = function(origin)
+        local chosen = nil
+        for _ = 1, 16 do
+            local angle = math.random() * math.pi * 2
+            local radius = antiGrab.minRadius + math.random() * (antiGrab.maxRadius - antiGrab.minRadius)
+            local candidate = origin + Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
+            local isRecent = false
+            for _, previous in ipairs(antiGrab.recentPositions) do
+                if (candidate - previous).Magnitude < 45 then
+                    isRecent = true
+                    break
+                end
+            end
+            if not isRecent then
+                chosen = candidate
+                break
+            end
+        end
+        chosen = chosen or (origin + Vector3.new(antiGrab.maxRadius, 0, 0))
+        table.insert(antiGrab.recentPositions, chosen)
+        while #antiGrab.recentPositions > antiGrab.recentLimit do
+            table.remove(antiGrab.recentPositions, 1)
+        end
+        return chosen
+    end
+
+    antiGrab.step = function()
+        if not antiGrab.enabled or antiGrab.busy then return end
+        local now = os.clock()
+        if now - antiGrab.lastAt < antiGrab.cooldown then return end
+
+        local character = player.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if not root or not humanoid or humanoid.Health <= 0 then return end
+
+        for _, otherPlayer in ipairs(game:GetService("Players"):GetPlayers()) do
+            if otherPlayer ~= player then
+                local otherCharacter = otherPlayer.Character
+                local otherRoot = otherCharacter and otherCharacter:FindFirstChild("HumanoidRootPart")
+                local otherHumanoid = otherCharacter and otherCharacter:FindFirstChildOfClass("Humanoid")
+                if otherRoot and otherHumanoid and otherHumanoid.Health > 0
+                    and (otherRoot.Position - root.Position).Magnitude <= antiGrab.triggerDistance then
+                    antiGrab.busy = true
+                    antiGrab.lastAt = now
+                    local destination = antiGrab.choosePosition(root.Position)
+                    local rotation = root.CFrame - root.Position
+                    local ok, err = pcall(function()
+                        character:PivotTo(CFrame.new(destination) * rotation)
+                    end)
+                    antiGrab.busy = false
+                    if not ok then
+                        warn("[dEnzCreator AntiGrab] Escape attempt failed: " .. tostring(err))
+                    end
+                    return
+                end
+            end
+        end
+    end
+
+    antiGrab.setEnabled = function(enabled)
+        antiGrab.enabled = enabled == true
+        if antiGrab.connection then
+            antiGrab.connection:Disconnect()
+            antiGrab.connection = nil
+        end
+        antiGrab.busy = false
+        antiGrab.lastAt = 0
+        table.clear(antiGrab.recentPositions)
+
+        if antiGrab.enabled then
+            antiGrab.connection = RunService.Heartbeat:Connect(function()
+                local ok, err = pcall(antiGrab.step)
+                if not ok then
+                    antiGrab.busy = false
+                    warn("[dEnzCreator AntiGrab] Worker error: " .. tostring(err))
+                end
+            end)
+            antiGrab.button.BackgroundColor3 = DEFENSE_ACCENT
+        else
+            antiGrab.button.BackgroundColor3 = toggleOffColor
+        end
+    end
+
+    antiGrab.button.Activated:Connect(function()
+        antiGrab.setEnabled(not antiGrab.enabled)
+    end)
+
     local platformCharacterConnection = player.CharacterAdded:Connect(function()
         if platformEnabled then
             task.defer(createBigPlatform)
@@ -3789,6 +3910,7 @@ do
         skyWalk.stop(false)
         groundWalk.stop(false)
         gravityLock.setEnabled(false)
+        antiGrab.setEnabled(false)
         if groundWalk.characterConnection then
             groundWalk.characterConnection:Disconnect()
             groundWalk.characterConnection = nil
