@@ -3129,6 +3129,75 @@ do
         setAntiAnchorEnabled(not antiAnchorEnabled)
     end)
 
+    -- Platform: adapted from MountEiger's GELUT Big Platform mechanism.
+    -- Keeps the original dimensions, position, collision, transparency, and material.
+    local platformEnabled = false
+    local bigPlatformPart = nil
+    local platformButton = Instance.new("TextButton")
+    platformButton.Name = "PlatformToggle"
+    platformButton.LayoutOrder = 3
+    platformButton.Size = UDim2.new(0.5, -2, 0, 25)
+    platformButton.BackgroundColor3 = toggleOffColor
+    platformButton.BorderSizePixel = 0
+    platformButton.Text = "Platform: OFF"
+    platformButton.TextColor3 = Color3.new(1, 1, 1)
+    platformButton.TextSize = 9
+    platformButton.Font = Enum.Font.GothamSemibold
+    platformButton.TextWrapped = true
+    platformButton.Parent = defenseContent
+    Instance.new("UICorner", platformButton).CornerRadius = UDim.new(0, 7)
+
+    local function removeBigPlatform()
+        if bigPlatformPart then
+            pcall(function() bigPlatformPart:Destroy() end)
+            bigPlatformPart = nil
+        end
+    end
+
+    local function createBigPlatform()
+        if bigPlatformPart and bigPlatformPart.Parent then return end
+
+        -- Remove only an older copy with this feature's exact object name.
+        local oldPlatform = Workspace:FindFirstChild("ETW_DRAMA_BigPlatform")
+        if oldPlatform then
+            pcall(function() oldPlatform:Destroy() end)
+        end
+
+        local part = Instance.new("Part")
+        part.Name = "ETW_DRAMA_BigPlatform"
+        part.Size = Vector3.new(180000, 10, 180000)
+        part.Anchored = true
+        part.CanCollide = true
+        part.Transparency = 1
+        part.Material = Enum.Material.Fabric
+        part.Position = Vector3.new(0, -6, 0)
+        part.Parent = Workspace
+        bigPlatformPart = part
+    end
+
+    local function setPlatformEnabled(enabled)
+        platformEnabled = enabled == true
+        if platformEnabled then
+            createBigPlatform()
+            platformButton.Text = "Platform: ON"
+            platformButton.BackgroundColor3 = DEFENSE_ACCENT
+        else
+            removeBigPlatform()
+            platformButton.Text = "Platform: OFF"
+            platformButton.BackgroundColor3 = toggleOffColor
+        end
+    end
+
+    platformButton.Activated:Connect(function()
+        setPlatformEnabled(not platformEnabled)
+    end)
+
+    local platformCharacterConnection = player.CharacterAdded:Connect(function()
+        if platformEnabled then
+            task.defer(createBigPlatform)
+        end
+    end)
+
     local function stopAntiFall()
         if antiFallConnection then
             antiFallConnection:Disconnect()
@@ -3197,6 +3266,12 @@ do
         end
         antiFallEnabled = false
         stopAntiFall()
+        platformEnabled = false
+        removeBigPlatform()
+        if platformCharacterConnection then
+            platformCharacterConnection:Disconnect()
+            platformCharacterConnection = nil
+        end
         if antiFallCharacterConnection then
             antiFallCharacterConnection:Disconnect()
             antiFallCharacterConnection = nil
