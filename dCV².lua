@@ -3010,89 +3010,9 @@ do
     battleLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
     battleLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
-    -- Target Grab: isolated GUI visibility test only. No player scan or grab action.
+    -- Target Grab: loader-isolation stage only (no MountEiger runtime yet).
     local targetGrabEnabled = false
-    local targetGrabButton = nil
-    local testPlayerGrabGui = nil
-
-    local function showPlayerGrabTestPanel()
-        if testPlayerGrabGui and testPlayerGrabGui.Parent then
-            testPlayerGrabGui:Destroy()
-            testPlayerGrabGui = nil
-        end
-
-        local playerGui = player:WaitForChild("PlayerGui")
-        local screenGui = Instance.new("ScreenGui")
-        screenGui.Name = "dEnzCreator_PlayerGrab_Test"
-        screenGui.ResetOnSpawn = false
-        screenGui.IgnoreGuiInset = true
-        screenGui.DisplayOrder = 10000
-        screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-        screenGui.Parent = playerGui
-
-        local panel = Instance.new("Frame")
-        panel.Name = "TestPanel"
-        panel.AnchorPoint = Vector2.new(0.5, 0.5)
-        panel.Position = UDim2.new(0.5, 0, 0.5, 0)
-        panel.Size = UDim2.fromOffset(210, 125)
-        panel.BackgroundColor3 = Color3.fromRGB(24, 24, 48)
-        panel.BorderSizePixel = 0
-        panel.ZIndex = 20
-        panel.Parent = screenGui
-        Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 9)
-        local stroke = Instance.new("UIStroke")
-        stroke.Color = BATTLE_ACCENT
-        stroke.Thickness = 1.5
-        stroke.Parent = panel
-
-        local title = Instance.new("TextLabel")
-        title.BackgroundTransparency = 1
-        title.Position = UDim2.fromOffset(10, 8)
-        title.Size = UDim2.new(1, -50, 0, 25)
-        title.Font = Enum.Font.GothamBold
-        title.Text = "PLAYER GRAB TEST"
-        title.TextColor3 = Color3.fromRGB(247, 246, 255)
-        title.TextSize = 12
-        title.TextXAlignment = Enum.TextXAlignment.Left
-        title.ZIndex = 21
-        title.Parent = panel
-
-        local closeButton = Instance.new("TextButton")
-        closeButton.Size = UDim2.fromOffset(26, 24)
-        closeButton.Position = UDim2.new(1, -34, 0, 7)
-        closeButton.BackgroundColor3 = Color3.fromRGB(75, 75, 112)
-        closeButton.BorderSizePixel = 0
-        closeButton.Font = Enum.Font.GothamBold
-        closeButton.Text = "X"
-        closeButton.TextColor3 = Color3.new(1, 1, 1)
-        closeButton.TextSize = 11
-        closeButton.ZIndex = 22
-        closeButton.Parent = panel
-        Instance.new("UICorner", closeButton).CornerRadius = UDim.new(0, 6)
-        closeButton.Activated:Connect(function()
-            if screenGui and screenGui.Parent then screenGui:Destroy() end
-            testPlayerGrabGui = nil
-            targetGrabEnabled = false
-            targetGrabButton.BackgroundColor3 = Color3.fromRGB(54, 52, 76)
-        end)
-
-        local message = Instance.new("TextLabel")
-        message.BackgroundTransparency = 1
-        message.Position = UDim2.fromOffset(10, 42)
-        message.Size = UDim2.new(1, -20, 0, 65)
-        message.Font = Enum.Font.GothamMedium
-        message.Text = "Panel GUI berhasil dibuat.
-Player list dan fungsi Grab belum dipasang."
-        message.TextColor3 = Color3.fromRGB(220, 220, 235)
-        message.TextSize = 10
-        message.TextWrapped = true
-        message.ZIndex = 21
-        message.Parent = panel
-
-        testPlayerGrabGui = screenGui
-    end
-
-    targetGrabButton = Instance.new("TextButton")
+    local targetGrabButton = Instance.new("TextButton")
     targetGrabButton.Name = "TargetGrabButton"
     targetGrabButton.LayoutOrder = 1
     targetGrabButton.Size = UDim2.new(0.5, -2, 0, 25)
@@ -3111,12 +3031,6 @@ Player list dan fungsi Grab belum dipasang."
         targetGrabButton.BackgroundColor3 = targetGrabEnabled
             and BATTLE_ACCENT
             or Color3.fromRGB(54, 52, 76)
-        if targetGrabEnabled then
-            showPlayerGrabTestPanel()
-        elseif testPlayerGrabGui then
-            testPlayerGrabGui:Destroy()
-            testPlayerGrabGui = nil
-        end
     end)
 
     local battleExpanded = false
