@@ -3640,6 +3640,74 @@ do
         end
     end)
 
+    -- Gravity Lock: MountEiger source behavior, integrated into dEnzCreator Defense.
+    -- Save the current gravity before activation and restore that exact value on OFF.
+    local gravityLock = {
+        enabled = false,
+        previousGravity = nil,
+        worker = nil,
+        button = nil,
+    }
+
+    gravityLock.button = Instance.new("TextButton")
+    gravityLock.button.Name = "GravityLockToggle"
+    gravityLock.button.LayoutOrder = 7
+    gravityLock.button.Size = UDim2.new(0.5, -2, 0, 25)
+    gravityLock.button.BackgroundColor3 = toggleOffColor
+    gravityLock.button.BorderSizePixel = 0
+    gravityLock.button.Text = "Gravity Lock"
+    gravityLock.button.TextColor3 = Color3.new(1, 1, 1)
+    gravityLock.button.TextSize = 9
+    gravityLock.button.Font = Enum.Font.GothamSemibold
+    gravityLock.button.TextWrapped = true
+    gravityLock.button.Parent = defenseContent
+    Instance.new("UICorner", gravityLock.button).CornerRadius = UDim.new(0, 7)
+
+    gravityLock.setEnabled = function(enabled)
+        if enabled then
+            if gravityLock.enabled then return end
+
+            local readOK, currentGravity = pcall(function()
+                return Workspace.Gravity
+            end)
+            if readOK and type(currentGravity) == "number" then
+                gravityLock.previousGravity = currentGravity
+            else
+                gravityLock.previousGravity = nil
+            end
+
+            gravityLock.enabled = true
+            gravityLock.worker = task.spawn(function()
+                while gravityLock.enabled do
+                    pcall(function()
+                        Workspace.Gravity = 99999999
+                    end)
+                    task.wait(0.1)
+                end
+            end)
+            gravityLock.button.BackgroundColor3 = DEFENSE_ACCENT
+        else
+            gravityLock.enabled = false
+            if gravityLock.worker then
+                pcall(task.cancel, gravityLock.worker)
+                gravityLock.worker = nil
+            end
+
+            if gravityLock.previousGravity ~= nil then
+                local restoreValue = gravityLock.previousGravity
+                gravityLock.previousGravity = nil
+                pcall(function()
+                    Workspace.Gravity = restoreValue
+                end)
+            end
+            gravityLock.button.BackgroundColor3 = toggleOffColor
+        end
+    end
+
+    gravityLock.button.Activated:Connect(function()
+        gravityLock.setEnabled(not gravityLock.enabled)
+    end)
+
     local platformCharacterConnection = player.CharacterAdded:Connect(function()
         if platformEnabled then
             task.defer(createBigPlatform)
@@ -3720,6 +3788,7 @@ do
         platGuard.remove()
         skyWalk.stop(false)
         groundWalk.stop(false)
+        gravityLock.setEnabled(false)
         if groundWalk.characterConnection then
             groundWalk.characterConnection:Disconnect()
             groundWalk.characterConnection = nil
