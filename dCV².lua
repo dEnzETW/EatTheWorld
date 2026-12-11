@@ -4219,6 +4219,156 @@ do
         end)
     end
 
+    -- ConstantGrab: isolated MountEiger REV5 grab-forward behavior.
+    -- Floating execution control is 50x50, purple outer layer + orange dC button.
+    do
+        local Players = game:GetService("Players")
+        local UserInputService = game:GetService("UserInputService")
+        local LocalPlayer = Players.LocalPlayer
+        local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+        local CoreGui = game:GetService("CoreGui")
+
+        local constantGrabEnabled = false
+        local constantGrabUI = nil
+
+        local function grabForwardObject()
+            local character = LocalPlayer.Character
+            if not character then return end
+            local events = character:FindFirstChild("Events")
+            if not events then return end
+            local grabEvent = events:FindFirstChild("Grab")
+            if not grabEvent then return end
+            grabEvent:FireServer(false, false, true)
+        end
+
+        local function createConstantGrabUI()
+            if constantGrabUI then
+                pcall(function() constantGrabUI:Destroy() end)
+                constantGrabUI = nil
+            end
+
+            local screen = Instance.new("ScreenGui")
+            screen.Name = "dEnzCreator_ConstantGrab"
+            screen.ResetOnSpawn = false
+            screen.IgnoreGuiInset = true
+            screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+            local parented = pcall(function() screen.Parent = CoreGui end)
+            if not parented or not screen.Parent then screen.Parent = PlayerGui end
+
+            local outer = Instance.new("Frame")
+            outer.Name = "ConstantGrabFrame"
+            outer.Size = UDim2.fromOffset(50, 50)
+            outer.Position = UDim2.new(0.5, -25, 0.85, -60)
+            outer.BackgroundColor3 = Color3.fromRGB(120, 78, 190)
+            outer.BorderSizePixel = 0
+            outer.Active = true
+            outer.Parent = screen
+            local outerCorner = Instance.new("UICorner")
+            outerCorner.CornerRadius = UDim.new(0, 11)
+            outerCorner.Parent = outer
+            local purpleStroke = Instance.new("UIStroke")
+            purpleStroke.Color = Color3.fromRGB(164, 119, 235)
+            purpleStroke.Thickness = 1.5
+            purpleStroke.Parent = outer
+
+            local button = Instance.new("TextButton")
+            button.Name = "ConstantGrabExecute"
+            button.Size = UDim2.new(1, -6, 1, -6)
+            button.Position = UDim2.fromOffset(3, 3)
+            button.BackgroundColor3 = Color3.fromRGB(235, 133, 43)
+            button.BorderSizePixel = 0
+            button.Text = "dC"
+            button.TextColor3 = Color3.new(1, 1, 1)
+            button.TextSize = 16
+            button.Font = Enum.Font.GothamBold
+            button.AutoButtonColor = false
+            button.ZIndex = 2
+            button.Parent = outer
+            local buttonCorner = Instance.new("UICorner")
+            buttonCorner.CornerRadius = UDim.new(0, 8)
+            buttonCorner.Parent = button
+
+            local dragging = false
+            local pressPosition = nil
+            local startPosition = nil
+            local moved = false
+            local dragInputConnection = nil
+            local dragEndConnection = nil
+            button.InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                    dragging = true
+                    moved = false
+                    pressPosition = input.Position
+                    startPosition = outer.Position
+                end
+            end)
+            dragInputConnection = UserInputService.InputChanged:Connect(function(input)
+                if not dragging then return end
+                if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+                    local delta = input.Position - pressPosition
+                    if delta.Magnitude > 4 then moved = true end
+                    outer.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X, startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
+                end
+            end)
+            dragEndConnection = UserInputService.InputEnded:Connect(function(input)
+                if not dragging then return end
+                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                    dragging = false
+                    if not moved then grabForwardObject() end
+                end
+            end)
+            screen.Destroying:Connect(function()
+                if dragInputConnection then dragInputConnection:Disconnect(); dragInputConnection = nil end
+                if dragEndConnection then dragEndConnection:Disconnect(); dragEndConnection = nil end
+            end)
+            constantGrabUI = screen
+            return screen
+        end
+
+        local constantGrabToggle = Instance.new("TextButton")
+        constantGrabToggle.Name = "ConstantGrabToggle"
+        constantGrabToggle.LayoutOrder = 3
+        constantGrabToggle.Size = UDim2.new(0.5, -2, 0, 25)
+        constantGrabToggle.BackgroundColor3 = Color3.fromRGB(54, 52, 76)
+        constantGrabToggle.BorderSizePixel = 0
+        constantGrabToggle.Text = "ConstantGrab"
+        constantGrabToggle.TextColor3 = Color3.new(1, 1, 1)
+        constantGrabToggle.TextSize = 9
+        constantGrabToggle.Font = Enum.Font.GothamSemibold
+        constantGrabToggle.TextWrapped = true
+        constantGrabToggle.Parent = battleContent
+        Instance.new("UICorner", constantGrabToggle).CornerRadius = UDim.new(0, 7)
+
+        local function setConstantGrabEnabled(enabled)
+            constantGrabEnabled = enabled == true
+            constantGrabToggle.BackgroundColor3 = constantGrabEnabled and BATTLE_ACCENT or Color3.fromRGB(54, 52, 76)
+            if constantGrabEnabled then
+                local ok, err = pcall(createConstantGrabUI)
+                if not ok then
+                    constantGrabEnabled = false
+                    constantGrabToggle.BackgroundColor3 = Color3.fromRGB(54, 52, 76)
+                    warn("[dEnzCreator] ConstantGrab open failed: " .. tostring(err))
+                end
+            elseif constantGrabUI then
+                local oldUI = constantGrabUI
+                constantGrabUI = nil
+                pcall(function() oldUI:Destroy() end)
+            end
+        end
+
+        constantGrabToggle.Activated:Connect(function()
+            setConstantGrabEnabled(not constantGrabEnabled)
+        end)
+        gui.Destroying:Connect(function()
+            constantGrabEnabled = false
+            if constantGrabUI then
+                local oldUI = constantGrabUI
+                constantGrabUI = nil
+                pcall(function() oldUI:Destroy() end)
+            end
+        end)
+    end
+
 end
 
 local autoFolderHeader, controlsFolderButton = makeAccordionHeader("Auto", 6, "Auto", false)
