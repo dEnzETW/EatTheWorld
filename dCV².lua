@@ -4635,6 +4635,8 @@ do
         local velocityEnabled = false
         local velocityValue = 100
         local velocityConnection = nil
+        -- Declare before the callback so the function captures this local button.
+        local velocityToggle
 
         local function setVelocityEnabled(enabled)
             velocityEnabled = enabled == true
@@ -4667,7 +4669,7 @@ do
             velocityToggle.BackgroundColor3 = velocityEnabled and BATTLE_ACCENT or Color3.fromRGB(54, 52, 76)
         end
 
-        local velocityToggle = Instance.new("TextButton")
+        velocityToggle = Instance.new("TextButton")
         velocityToggle.Name = "VelocityToggle"
         velocityToggle.LayoutOrder = 6
         velocityToggle.Size = UDim2.new(0.5, -2, 0, 25)
