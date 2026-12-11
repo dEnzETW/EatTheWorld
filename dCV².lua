@@ -3095,7 +3095,7 @@ do
             -- Match the TP Grab panel dimensions exactly: 150 x 245 px.
             local panel = make("Frame", {
                 Name = "PlayerGrabPanel",
-                Size = UDim2.fromOffset(125, 245),
+                Size = UDim2.fromOffset(140, 245),
                 Position = UDim2.new(0, 18, 0.27, 0),
                 BackgroundColor3 = C.panel,
                 BorderSizePixel = 0,
@@ -3162,7 +3162,7 @@ do
             local grabPurple = Color3.fromRGB(157, 105, 255)
             local floatingOuterRing = make("Frame", {
                 Name = "FloatingGrabOuterPurpleRing", AnchorPoint = Vector2.new(1, 0),
-                Position = UDim2.new(0, 150, 0.27, 0), Size = UDim2.fromOffset(56, 56),
+                Position = UDim2.new(1, -8, 0.24, 0), Size = UDim2.fromOffset(56, 56),
                 BackgroundTransparency = 1, BorderSizePixel = 0,
                 ZIndex = 19, Active = false, Selectable = false,
             }, gui)
@@ -3176,8 +3176,9 @@ do
                 Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
                 BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.30,
                 BorderSizePixel = 0, Text = "ðŸ¤ª",
-                TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.SourceSans,
-                TextSize = 40, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
+                TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.GothamBlack,
+                TextSize = 30, TextScaled = false, TextWrapped = false,
+                AutoButtonColor = false, ZIndex = 20,
             }, floatingOuterRing)
             round(floating, 25)
             make("UIStroke", {
