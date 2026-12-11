@@ -3693,14 +3693,83 @@ do
 
             teleportGrabStop = stopRun
 
+            local dragging = false
+            local dragMoved = false
+            local dragInput = nil
+            local dragStart = nil
+            local panelStartPosition = nil
+            local reopenStartPosition = nil
+            local inputChangedConnection = nil
+            local inputEndedConnection = nil
+
+            local function beginPanelDrag(input, source)
+                if input.UserInputType ~= Enum.UserInputType.MouseButton1
+                    and input.UserInputType ~= Enum.UserInputType.Touch then
+                    return
+                end
+                dragging = true
+                dragMoved = false
+                dragInput = input
+                dragStart = input.Position
+                panelStartPosition = panel.Position
+                reopenStartPosition = reopen.Position
+            end
+
+            -- Drag the full panel from its header. Refresh and X retain their click actions.
+            header.InputBegan:Connect(function(input)
+                beginPanelDrag(input, "panel")
+            end)
+
+            -- The minimized chip is also a drag handle; moving it repositions the restored panel.
+            reopen.InputBegan:Connect(function(input)
+                beginPanelDrag(input, "reopen")
+            end)
+
+            inputChangedConnection = UserInputService.InputChanged:Connect(function(input)
+                if not dragging then return end
+                if input == dragInput
+                    or input.UserInputType == Enum.UserInputType.MouseMovement then
+                    local delta = input.Position - dragStart
+                    if math.abs(delta.X) > 4 or math.abs(delta.Y) > 4 then
+                        dragMoved = true
+                    end
+                    panel.Position = UDim2.new(
+                        panelStartPosition.X.Scale,
+                        panelStartPosition.X.Offset + delta.X,
+                        panelStartPosition.Y.Scale,
+                        panelStartPosition.Y.Offset + delta.Y
+                    )
+                    reopen.Position = UDim2.new(
+                        panelStartPosition.X.Scale,
+                        panelStartPosition.X.Offset + delta.X,
+                        panelStartPosition.Y.Scale,
+                        panelStartPosition.Y.Offset + delta.Y
+                    )
+                end
+            end)
+
+            inputEndedConnection = UserInputService.InputEnded:Connect(function(input)
+                if input == dragInput
+                    or input.UserInputType == Enum.UserInputType.MouseButton1 then
+                    dragging = false
+                    dragInput = nil
+                end
+            end)
+
             local closeConnection = close.Activated:Connect(function()
                 if running then
                     stopRun("OFF | Blink Grab panel closed")
                 end
+                reopen.Position = panel.Position
                 panel.Visible = false
                 reopen.Visible = true
             end)
             local reopenConnection = reopen.Activated:Connect(function()
+                if dragMoved then
+                    dragMoved = false
+                    return
+                end
+                panel.Position = reopen.Position
                 panel.Visible = true
                 reopen.Visible = false
             end)
@@ -3983,7 +4052,16 @@ do
 
             teleportGrabCleanup = function()
                 dragging = false
-                UserInputService.MouseIconEnabled = true
+                dragMoved = false
+                dragInput = nil
+                if inputChangedConnection then
+                    inputChangedConnection:Disconnect()
+                    inputChangedConnection = nil
+                end
+                if inputEndedConnection then
+                    inputEndedConnection:Disconnect()
+                    inputEndedConnection = nil
+                end
                 if closeConnection then
                     closeConnection:Disconnect()
                     closeConnection = nil
