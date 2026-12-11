@@ -3095,7 +3095,7 @@ do
             -- Match the TP Grab panel dimensions exactly: 150 x 245 px.
             local panel = make("Frame", {
                 Name = "PlayerGrabPanel",
-                Size = UDim2.fromOffset(150, 245),
+                Size = UDim2.fromOffset(140, 245),
                 Position = UDim2.new(0, 18, 0.27, 0),
                 BackgroundColor3 = C.panel,
                 BorderSizePixel = 0,
@@ -3121,7 +3121,7 @@ do
             }, header)
             local close = make("TextButton", {
                 Position = UDim2.new(1, -31, 0, 5), Size = UDim2.fromOffset(25, 25),
-                BackgroundColor3 = C.row, BorderSizePixel = 0, Text = "Ã—",
+                BackgroundColor3 = C.row, BorderSizePixel = 0, Text = "X",
                 TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 16,
             }, header)
             round(close, 7)
@@ -3155,34 +3155,9 @@ do
                 PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
             }, list)
 
-            -- Fixed floating Grab control: black translucent circle, oversized silver gesture icon,
-            -- and dEnzCreator-purple double ring. Position is intentionally locked.
-            local grabPurple = Color3.fromRGB(157, 105, 255)
-            local floatingOuterRing = make("Frame", {
-                Name = "FloatingGrabOuterPurpleRing", AnchorPoint = Vector2.new(1, 0),
-                Position = UDim2.new(1, -8, 0.24, 0), Size = UDim2.fromOffset(56, 56),
-                BackgroundTransparency = 1, BorderSizePixel = 0,
-                ZIndex = 19, Active = false, Selectable = false,
-            }, gui)
-            round(floatingOuterRing, 28)
-            make("UIStroke", {
-                Color = grabPurple, Thickness = 2, Transparency = 0.08,
-            }, floatingOuterRing)
+            -- Floating hand/Grab button and purple ring removed per revision.
 
-            local floating = make("TextButton", {
-                Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
-                BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.30,
-                BorderSizePixel = 0, Text = "ðŸ–•",
-                TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.GothamBlack,
-                TextSize = 43, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
-            }, floatingOuterRing)
-            round(floating, 25)
-            make("UIStroke", {
-                Color = grabPurple, Thickness = 2, Transparency = 0,
-            }, floating)
-
-            local reopen = make("TextButton", {
+        local reopen = make("TextButton", {
                 Name = "ReopenPlayerGrab", Position = UDim2.fromOffset(18, 70),
                 Size = UDim2.fromOffset(92, 28), BackgroundColor3 = C.header,
                 BorderSizePixel = 0, Text = "PlayerGrab", TextColor3 = C.text,
@@ -3371,8 +3346,7 @@ do
             end
 
             track(refresh.Activated:Connect(refreshPlayers))
-            track(floating.Activated:Connect(executeOnce))
-            track(close.Activated:Connect(function() panel.Visible = false; reopen.Visible = true end))
+                track(close.Activated:Connect(function() panel.Visible = false; reopen.Visible = true end))
             track(reopen.Activated:Connect(function() panel.Visible = true; reopen.Visible = false end))
 
             -- The player panel header remains draggable; the floating EXEC button stays fixed.
