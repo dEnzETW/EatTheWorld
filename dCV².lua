@@ -523,6 +523,271 @@ local candyEarnedTotal = 0
 local farmCycleTotal = 0
 
 local function isCubeLoot(obj)
+    return obj and obj:IsA("BaseP result.Position.Y) end
+        end
+    end
+    if #heights == 0 then return nil end
+    table.sort(heights)
+    local middle = math.floor((#heights + 1) / 2)
+    if #heights % 2 == 0 then
+        return (heights[middle] + heights[middle + 1]) / 2
+    end
+    return heights[middle]
+end
+local function positionFarmFloorForMap(mapKey, floor)
+    if farmSurfaceMapKey ~= mapKey then
+        farmSurfaceMapKey = mapKey
+        farmSurfaceTopY = nil
+        lastFarmSurfaceScan = 0
+    end
+    if farmSurfaceTopY ~= nil then return true end
+    local now = os.clock()
+    if now - lastFarmSurfaceScan < FARM_SURFACE_SCAN_INTERVAL then return false end
+    lastFarmSurfaceScan = now
+    local mapTopY = detectMapSurfaceTopY()
+    if mapTopY == nil then return false end
+    farmSurfaceTopY = mapTopY + 0.05
+    floor = floor or ensureFarmFloor()
+    floor.CFrame = CFrame.new(0, farmSurfaceTopY - FARM_FLOOR_HALF_HEIGHT, 0)
+    floor.Anchored = true
+    print("[dEnzCreator] Raycast floor matched map surface:", mapKey,
+        "topY:", math.floor(farmSurfaceTopY * 100 + 0.5) / 100)
+    return true
+end
+local function removeFarmFloor()
+    if farmFloor then
+        pcall(function() farmFloor:Destroy() end)
+        farmFloor = nil
+    end
+    farmSurfaceMapKey = ""
+    farmSurfaceTopY = nil
+    lastFarmSurfaceScan = 0
+    local existing = Workspace:FindFirstChild(FARM_FLOOR_NAME)
+    if existing then pcall(function() existing:Destroy() end) end
+end
+local function farmAnchor()
+    local char, hum, root = getParts()
+    if not char then return false end
+    local mapName, key = getMapName()
+    local z = FARM_LANDING_Z
+    local mapChanged = mapName ~= lastMap
+    if mapChanged then
+        lastMap = mapName
+        pendingLandingMap = mapName
+        landingConfirmedAt = nil
+        noFoodMapKey = key
+        noFoodChunksRoot = nil
+        chunksReadySince = nil
+        noFoodSince = nil
+        noFoodSkipSentForMap = false
+        lastFoodScanAt = 0
+        lastLandingAttempt = 0
+        print("[dEnzCreator] Map transition detected; keeping map Hidden and preparing farm:", mapName)
+    end
+    local floor = ensureFarmFloor()
+    local newSurfaceReady = positionFarmFloorForMap(key, floor)
+    if not newSurfaceReady then
+        local safeTop = floor.Position.Y + floor.Size.Y / 2
+        local safeRootY = safeTop + hum.HipHeight + root.Size.Y / 2 + 0.08
+        local p = root.Position
+        local horizontalDrift = (Vector3.new(p.X, 0, p.Z)
+            - Vector3.new(FARM_LANDING_X, 0, z)).Magnitude
+        if horizontalDrift > 2.0 or p.Y < safeRootY - 3.0 or p.Y > safeRootY + 8.0 then
+            root.CFrame = CFrame.new(FARM_LANDING_X, safeRootY, z)
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            lastLandingAttempt = os.clock()
+        end
+        return false
+    end
+    local floorTop = floor.Position.Y + floor.Size.Y / 2
+    local targetY = floorTop + hum.HipHeight + root.Size.Y / 2 + 0.08
+    local targetCFrame = CFrame.new(FARM_LANDING_X, targetY, z)
+    local position = root.Position
+    local horizontalDrift = (Vector3.new(position.X, 0, position.Z)
+        - Vector3.new(FARM_LANDING_X, 0, z)).Magnitude
+    local verticalDrift = math.abs(position.Y - targetY)
+    if mapChanged or horizontalDrift > 2.0 or verticalDrift > 0.35 then
+        root.CFrame = targetCFrame
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        pcall(function()
+            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end)
+        lastLandingAttempt = os.clock()
+    else
+        local velocity = root.AssemblyLinearVelocity
+        if math.abs(velocity.Y) > 0.5 then
+            root.AssemblyLinearVelocity = Vector3.new(velocity.X, 0, velocity.Z)
+        end
+        if root.AssemblyAngularVelocity.Magnitude > 0.5 then
+            root.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+    return true
+end
+local function fire(obj)
+    if not obj then return end
+    pcall(function()
+        if obj:IsA("RemoteEvent") then obj:FireServer()
+        elseif obj:IsA("BindableEvent") then obj:Fire() end
+    end)
+end
+local function requestSkip(forceNoEatSkip)
+    if (not forceNoEatSkip and not CFG.AutoSkipAfterSell) or not CFG.UseMappedSkipRemote then
+        return false
+    end
+    local folder = ReplicatedStorage:FindFirstChild("Events")
+    local remote = folder and folder:FindFirstChild("SetServerSettings")
+    if not remote or not remote:IsA("RemoteEvent") then
+        warn("[dEnzCreator V3.3.6] SetServerSettings RemoteEvent not found.")
+        return false
+    end
+    local ok, err = pcall(function()
+        local args = {{MapTime = -1, Paused = false}}
+        remote:FireServer(unpack(args))
+    end)
+    if ok then
+        print("[dEnzCreator V3.3.6] AutoSkip request sent (timer not paused).")
+        return true
+    end
+    warn("[dEnzCreator V3.3.6] AutoSkip error:", err)
+    return false
+end
+local function monitorGrabEatAvailability()
+    local char = player.Character
+    if not char then return end
+    local mapName, key = getMapName()
+    if key ~= lastMissingActionMap then
+        lastMissingActionMap = key
+        missingActionSince = nil
+        missingActionSkipSent = false
+    end
+    local events = char:FindFirstChild("Events")
+    local grab = events and events:FindFirstChild("Grab")
+    local eat = events and events:FindFirstChild("Eat")
+    local ready = grab ~= nil and eat ~= nil
+    if ready then
+        missingActionSince = nil
+        missingActionSkipSent = false
+        return
+    end
+    if not missingActionSince then
+        missingActionSince = os.clock()
+        return
+    end
+    if not missingActionSkipSent and os.clock() - missingActionSince >= 3.0 then
+        warn("[dEnzCreator V3.3.6] Grab/Eat missing on", mapName,
+            "- requesting automatic map skip.")
+        missingActionSkipSent = true
+        requestSkip()
+    end
+end
+local function getSellBarProgress()
+    local pg = player:FindFirstChildOfClass("PlayerGui")
+    if not pg then return nil end
+    local label
+    for _, obj in ipairs(pg:GetDescendants()) do
+        if (obj:IsA("TextLabel") or obj:IsA("TextButton")) then
+            if norm(obj.Text):find("klik untuk menjual", 1, true) then
+                label = obj
+                break
+            end
+        end
+    end
+    if not label then return nil end
+    local labelY = label.AbsolutePosition.Y + label.AbsoluteSize.Y / 2
+    local ancestor = label.Parent
+    for _ = 1, 7 do
+        if not ancestor then break end
+        if ancestor:IsA("GuiObject") and ancestor.AbsoluteSize.X >= 250 then
+            local trackWidth = ancestor.AbsoluteSize.X
+            local bestRatio = nil
+            for _, obj in ipairs(ancestor:GetDescendants()) do
+                if obj:IsA("GuiObject") and obj.Visible
+                    and obj.AbsoluteSize.X >= 80 and obj.AbsoluteSize.Y >= 8 then
+                    local centerY = obj.AbsolutePosition.Y + obj.AbsoluteSize.Y / 2
+                    local nearBar = math.abs(centerY - labelY) <= 90
+                    local c = obj.BackgroundColor3
+                    local green = c.G > c.R * 1.15 and c.G > c.B * 1.08
+                    if nearBar and green then
+                        local ratio = math.clamp(obj.AbsoluteSize.X / trackWidth, 0, 1)
+                        if not bestRatio or ratio > bestRatio then
+                            bestRatio = ratio
+                        end
+                    end
+                end
+            end
+            if bestRatio then
+                return bestRatio
+            end
+        end
+        ancestor = ancestor.Parent
+    end
+    return nil
+end
+local function getCapacityState(char)
+    local sizeObj = char and char:FindFirstChild("Size")
+    local upgrades = player:FindFirstChild("Upgrades")
+    local maxObj = upgrades and upgrades:FindFirstChild("MaxSize")
+    local size = sizeObj and tonumber(sizeObj.Value) or nil
+    local maxSize = maxObj and tonumber(maxObj.Value) or nil
+    local numericFull = size ~= nil and maxSize ~= nil and maxSize > 0
+        and size >= maxSize
+    return size, maxSize, numericFull
+end
+local function sendAutoSell(events)
+    local sell = events and events:FindFirstChild("Sell")
+    if not sell then
+        warn("[dEnzCreator V3.3.6] Character.Events.Sell not found.")
+        return false
+    end
+    if not sell:IsA("RemoteEvent") then
+        warn("[dEnzCreator V3.3.6] Sell exists but is not a RemoteEvent:", sell.ClassName)
+        return false
+    end
+    local ok, err = pcall(function()
+        sell:FireServer()
+    end)
+    if not ok then
+        warn("[dEnzCreator V3.3.6] AutoSell error:", err)
+        return false
+    end
+    print("[dEnzCreator V3.3.6] AutoSell request sent; waiting for sale confirmation.")
+    return true
+end
+local NO_FOOD_CONFIRM_SECONDS = 3.0
+local NO_FOOD_SCAN_INTERVAL = 0.35
+local function getActiveChunksRoot()
+    local live = Workspace:FindFirstChild("Chunks")
+    if live then return live end
+    if worldRootsDetached then
+        local bucket = detachedWorldRoots.Chunks
+        return bucket and bucket[#bucket] or nil
+    end
+    return nil
+end
+local lootCoinsCandyEnabled = false
+
+-- MountEiger Loot Cube + Candy collector.
+-- Both target sets register existing Workspace descendants and newly added objects.
+-- Candy count increases only after a touched Candy leaves Workspace.
+local LOOT_SCAN_DELAY = 0.35
+local LOOT_TOUCH_COOLDOWN = 0.8
+local lastCubeLootScanAt = 0
+local lastCandyLootScanAt = 0
+local lootTouchWarned = false
+local cubeLootTargets = {}
+local candyLootTargets = {}
+local cubeLootLastTouch = setmetatable({}, {__mode = "k"})
+local candyLootLastTouch = setmetatable({}, {__mode = "k"})
+local pendingCandyPickup = setmetatable({}, {__mode = "k"})
+local lootAddedConnection
+local lootRemovingConnection
+local candyEarnedTotal = 0
+local farmCycleTotal = 0
+
+local function isCubeLoot(obj)
     return obj and obj:IsA("BasePart") and obj.Name == "Cube"
 end
 
