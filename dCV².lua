@@ -3002,13 +3002,35 @@ do
     battleContent.Visible = false
     battleContent.Parent = frame
 
-    local battleLayout = Instance.new("UIGridLayout", battleContent)
-    battleLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    battleLayout.CellSize = UDim2.new(0.5, -2, 0, 25)
-    battleLayout.CellPadding = UDim2.fromOffset(4, 4)
-    battleLayout.FillDirectionMaxCells = 2
-    battleLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-    battleLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+    -- Battle uses explicit rows so each feature toggle and its numeric field
+    -- can occupy separate columns without overlapping text.
+    local battleRowsLayout = Instance.new("UIListLayout", battleContent)
+    battleRowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    battleRowsLayout.Padding = UDim.new(0, 4)
+
+    local function makeBattleRow(name, order)
+        local row = Instance.new("Frame")
+        row.Name = name
+        row.LayoutOrder = order
+        row.Size = UDim2.new(1, 0, 0, 25)
+        row.BackgroundTransparency = 1
+        row.BorderSizePixel = 0
+        row.Parent = battleContent
+
+        local columns = Instance.new("UIGridLayout")
+        columns.SortOrder = Enum.SortOrder.LayoutOrder
+        columns.CellSize = UDim2.new(0.5, -2, 0, 25)
+        columns.CellPadding = UDim2.fromOffset(4, 0)
+        columns.FillDirectionMaxCells = 2
+        columns.HorizontalAlignment = Enum.HorizontalAlignment.Center
+        columns.VerticalAlignment = Enum.VerticalAlignment.Center
+        columns.Parent = row
+        return row
+    end
+
+    local battleRow1 = makeBattleRow("BattleRow_PlayerAndBlink", 1)
+    local battleRow2 = makeBattleRow("BattleRow_ConstantAndAerial", 2)
+    local battleRow3 = makeBattleRow("BattleRow_AerialSpeed", 3)
 
     local battleExpanded = false
     battleContent:SetAttribute("Expanded", false)
@@ -3487,7 +3509,7 @@ do
         playerGrabToggle.TextSize = 9
         playerGrabToggle.Font = Enum.Font.GothamSemibold
         playerGrabToggle.TextWrapped = true
-        playerGrabToggle.Parent = battleContent
+        playerGrabToggle.Parent = battleRow1
         Instance.new("UICorner", playerGrabToggle).CornerRadius = UDim.new(0, 7)
 
         local function setPlayerGrabEnabled(enabled)
@@ -4163,7 +4185,7 @@ do
         blinkGrabToggle.TextSize = 9
         blinkGrabToggle.Font = Enum.Font.GothamSemibold
         blinkGrabToggle.TextWrapped = true
-        blinkGrabToggle.Parent = battleContent
+        blinkGrabToggle.Parent = battleRow1
         Instance.new("UICorner", blinkGrabToggle).CornerRadius = UDim.new(0, 7)
 
         local function setBlinkGrabEnabled(enabled)
@@ -4327,7 +4349,7 @@ do
 
         local constantGrabToggle = Instance.new("TextButton")
         constantGrabToggle.Name = "ConstantGrabToggle"
-        constantGrabToggle.LayoutOrder = 3
+        constantGrabToggle.LayoutOrder = 1
         constantGrabToggle.Size = UDim2.new(0.5, -2, 0, 25)
         constantGrabToggle.BackgroundColor3 = Color3.fromRGB(54, 52, 76)
         constantGrabToggle.BorderSizePixel = 0
@@ -4336,7 +4358,7 @@ do
         constantGrabToggle.TextSize = 9
         constantGrabToggle.Font = Enum.Font.GothamSemibold
         constantGrabToggle.TextWrapped = true
-        constantGrabToggle.Parent = battleContent
+        constantGrabToggle.Parent = battleRow2
         Instance.new("UICorner", constantGrabToggle).CornerRadius = UDim.new(0, 7)
 
         local function setConstantGrabEnabled(enabled)
@@ -4365,6 +4387,189 @@ do
                 local oldUI = constantGrabUI
                 constantGrabUI = nil
                 pcall(function() oldUI:Destroy() end)
+            end
+        end)
+    end
+
+    -- Aerial Mode: MountEiger Flight movement preserved, with a separate
+    -- speed label and numeric input column to prevent text/value overlap.
+    do
+        local aerialModeEnabled = false
+        local aerialSpeed = 100
+        local aerialBodyVelocity = nil
+        local aerialBodyGyro = nil
+        local aerialWorkerRunning = true
+        local AERIAL_OFF_COLOR = Color3.fromRGB(54, 52, 76)
+
+        local aerialModeToggle = Instance.new("TextButton")
+        aerialModeToggle.Name = "AerialModeToggle"
+        aerialModeToggle.LayoutOrder = 2
+        aerialModeToggle.Size = UDim2.new(0.5, -2, 0, 25)
+        aerialModeToggle.BackgroundColor3 = AERIAL_OFF_COLOR
+        aerialModeToggle.BorderSizePixel = 0
+        aerialModeToggle.Text = "Aerial Mode"
+        aerialModeToggle.TextColor3 = Color3.new(1, 1, 1)
+        aerialModeToggle.TextSize = 8
+        aerialModeToggle.Font = Enum.Font.GothamSemibold
+        aerialModeToggle.TextWrapped = true
+        aerialModeToggle.Parent = battleRow2
+        Instance.new("UICorner", aerialModeToggle).CornerRadius = UDim.new(0, 7)
+
+        local aerialSpeedLabel = Instance.new("TextLabel")
+        aerialSpeedLabel.Name = "AerialSpeedLabel"
+        aerialSpeedLabel.LayoutOrder = 1
+        aerialSpeedLabel.Size = UDim2.new(0.5, -2, 0, 25)
+        aerialSpeedLabel.BackgroundColor3 = AERIAL_OFF_COLOR
+        aerialSpeedLabel.BorderSizePixel = 0
+        aerialSpeedLabel.Text = "Aerial Speed"
+        aerialSpeedLabel.TextColor3 = Color3.fromRGB(235, 235, 240)
+        aerialSpeedLabel.TextSize = 8
+        aerialSpeedLabel.Font = Enum.Font.GothamMedium
+        aerialSpeedLabel.TextXAlignment = Enum.TextXAlignment.Left
+        aerialSpeedLabel.TextTruncate = Enum.TextTruncate.AtEnd
+        aerialSpeedLabel.Parent = battleRow3
+        Instance.new("UICorner", aerialSpeedLabel).CornerRadius = UDim.new(0, 7)
+        local aerialSpeedLabelPadding = Instance.new("UIPadding")
+        aerialSpeedLabelPadding.PaddingLeft = UDim.new(0, 6)
+        aerialSpeedLabelPadding.Parent = aerialSpeedLabel
+
+        local aerialSpeedBox = Instance.new("TextBox")
+        aerialSpeedBox.Name = "AerialSpeedValue"
+        aerialSpeedBox.LayoutOrder = 2
+        aerialSpeedBox.Size = UDim2.new(0.5, -2, 0, 25)
+        aerialSpeedBox.BackgroundColor3 = UI.Theme.Row
+        aerialSpeedBox.BorderSizePixel = 0
+        aerialSpeedBox.Text = tostring(aerialSpeed)
+        aerialSpeedBox.PlaceholderText = "100"
+        aerialSpeedBox.TextColor3 = UI.Theme.Text
+        aerialSpeedBox.PlaceholderColor3 = UI.Theme.Muted or UI.Theme.Text
+        aerialSpeedBox.TextSize = 10
+        aerialSpeedBox.Font = Enum.Font.GothamBold
+        aerialSpeedBox.ClearTextOnFocus = false
+        aerialSpeedBox.MultiLine = false
+        aerialSpeedBox.TextXAlignment = Enum.TextXAlignment.Center
+        aerialSpeedBox.Parent = battleRow3
+        Instance.new("UICorner", aerialSpeedBox).CornerRadius = UDim.new(0, 7)
+        local aerialSpeedStroke = Instance.new("UIStroke")
+        aerialSpeedStroke.Color = UI.Theme.Border
+        aerialSpeedStroke.Thickness = 1
+        aerialSpeedStroke.Transparency = 0.25
+        aerialSpeedStroke.Parent = aerialSpeedBox
+
+        local function clearAerialForces()
+            if aerialBodyVelocity then
+                pcall(function() aerialBodyVelocity:Destroy() end)
+                aerialBodyVelocity = nil
+            end
+            if aerialBodyGyro then
+                pcall(function() aerialBodyGyro:Destroy() end)
+                aerialBodyGyro = nil
+            end
+        end
+
+        local function setAerialModeEnabled(enabled)
+            aerialModeEnabled = enabled == true
+            aerialModeToggle.BackgroundColor3 = aerialModeEnabled and BATTLE_ACCENT or AERIAL_OFF_COLOR
+            if not aerialModeEnabled then
+                clearAerialForces()
+                local character = player.Character
+                local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+                if humanoid and humanoid.PlatformStand then
+                    humanoid.PlatformStand = false
+                    humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end
+            end
+        end
+
+        aerialModeToggle.Activated:Connect(function()
+            setAerialModeEnabled(not aerialModeEnabled)
+        end)
+
+        aerialSpeedBox.FocusLost:Connect(function()
+            local entered = tonumber(aerialSpeedBox.Text)
+            if entered then
+                aerialSpeed = math.clamp(math.floor(entered), 1, 1000)
+            end
+            aerialSpeedBox.Text = tostring(aerialSpeed)
+        end)
+
+        task.spawn(function()
+            while aerialWorkerRunning and gui and gui.Parent do
+                local character = player.Character
+                local root = character and character:FindFirstChild("HumanoidRootPart")
+                local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+                if aerialModeEnabled and root and humanoid and humanoid.Health > 0 then
+                    humanoid.PlatformStand = true
+
+                    if not aerialBodyVelocity or aerialBodyVelocity.Parent ~= root
+                        or not aerialBodyGyro or aerialBodyGyro.Parent ~= root then
+                        clearAerialForces()
+
+                        aerialBodyVelocity = Instance.new("BodyVelocity")
+                        aerialBodyVelocity.Name = "dEnzCreator_AerialVelocity"
+                        aerialBodyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+                        aerialBodyVelocity.Velocity = Vector3.zero
+                        aerialBodyVelocity.Parent = root
+
+                        aerialBodyGyro = Instance.new("BodyGyro")
+                        aerialBodyGyro.Name = "dEnzCreator_AerialGyro"
+                        aerialBodyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+                        aerialBodyGyro.P = 50000
+                        aerialBodyGyro.D = 500
+                        aerialBodyGyro.CFrame = root.CFrame
+                        aerialBodyGyro.Parent = root
+                    end
+
+                    local camera = Workspace.CurrentCamera
+                    local cameraCFrame = camera and camera.CFrame or root.CFrame
+                    local worldMove = humanoid.MoveDirection
+                    local targetVelocity = Vector3.zero
+
+                    if worldMove.Magnitude > 0.05 then
+                        targetVelocity = worldMove.Unit * aerialSpeed
+                    end
+
+                    if not UserInputService.TouchEnabled then
+                        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+                            targetVelocity += Vector3.new(0, aerialSpeed, 0)
+                        end
+                        if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+                            or UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+                            targetVelocity -= Vector3.new(0, aerialSpeed, 0)
+                        end
+                    elseif humanoid.Jump then
+                        targetVelocity += Vector3.new(0, aerialSpeed * 0.8, 0)
+                    end
+
+                    aerialBodyVelocity.Velocity = targetVelocity
+                    aerialBodyGyro.CFrame = cameraCFrame
+                else
+                    clearAerialForces()
+                    if humanoid and humanoid.PlatformStand then
+                        humanoid.PlatformStand = false
+                        humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+                    end
+                end
+                task.wait()
+            end
+
+            clearAerialForces()
+            local character = player.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            if humanoid then
+                humanoid.PlatformStand = false
+            end
+        end)
+
+        gui.Destroying:Connect(function()
+            aerialWorkerRunning = false
+            aerialModeEnabled = false
+            clearAerialForces()
+            local character = player.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            if humanoid and humanoid.PlatformStand then
+                humanoid.PlatformStand = false
             end
         end)
     end
