@@ -4223,7 +4223,6 @@ do
     -- Floating execution control is 50x50, purple outer layer + orange dC button.
     do
         local Players = game:GetService("Players")
-        local UserInputService = game:GetService("UserInputService")
         local LocalPlayer = Players.LocalPlayer
         local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
         local CoreGui = game:GetService("CoreGui")
@@ -4258,7 +4257,9 @@ do
             local outer = Instance.new("Frame")
             outer.Name = "ConstantGrabFrame"
             outer.Size = UDim2.fromOffset(50, 50)
-            outer.Position = UDim2.new(0.5, -25, 0.85, -60)
+            outer.AnchorPoint = Vector2.new(0.5, 0.5)
+            -- Fixed position matching the upper-right placement in the user's screenshot.
+            outer.Position = UDim2.new(0.895, 0, 0.335, 0)
             outer.BackgroundColor3 = Color3.fromRGB(120, 78, 190)
             outer.BorderSizePixel = 0
             outer.Active = true
@@ -4288,38 +4289,11 @@ do
             buttonCorner.CornerRadius = UDim.new(0, 8)
             buttonCorner.Parent = button
 
-            local dragging = false
-            local pressPosition = nil
-            local startPosition = nil
-            local moved = false
-            local dragInputConnection = nil
-            local dragEndConnection = nil
-            button.InputBegan:Connect(function(input)
-                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                    dragging = true
-                    moved = false
-                    pressPosition = input.Position
-                    startPosition = outer.Position
+            -- Fixed control: dragging is intentionally disabled.
+            button.Activated:Connect(function()
+                if constantGrabEnabled then
+                    grabForwardObject()
                 end
-            end)
-            dragInputConnection = UserInputService.InputChanged:Connect(function(input)
-                if not dragging then return end
-                if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-                    local delta = input.Position - pressPosition
-                    if delta.Magnitude > 4 then moved = true end
-                    outer.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X, startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
-                end
-            end)
-            dragEndConnection = UserInputService.InputEnded:Connect(function(input)
-                if not dragging then return end
-                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                    dragging = false
-                    if not moved then grabForwardObject() end
-                end
-            end)
-            screen.Destroying:Connect(function()
-                if dragInputConnection then dragInputConnection:Disconnect(); dragInputConnection = nil end
-                if dragEndConnection then dragEndConnection:Disconnect(); dragEndConnection = nil end
             end)
             constantGrabUI = screen
             return screen
