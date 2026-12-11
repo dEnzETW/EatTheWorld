@@ -2950,30 +2950,6 @@ local function makeAccordionHeader(name, order, labelText, initiallyExpanded)
     return bar, toggle
 end
 
-
--- Indonesian language toggle: changes folder labels only in this stage.
--- OFF restores the original English labels. Status values/data are never overwritten.
-local indonesiaLanguageEnabled = false
-local languageLabels = {
-    Status = "Status", Battle = "Pertarungan", Auto = "Otomatis",
-    Character = "Karakter", Defense = "Pertahanan", Setting = "Pengaturan"
-}
-local englishLabels = {
-    Status = "Status", Battle = "Battle", Auto = "Auto",
-    Character = "Character", Defense = "Defense", Setting = "Setting"
-}
-local function applyLanguage()
-    local labels = indonesiaLanguageEnabled and languageLabels or englishLabels
-    local folderNames = {"Status", "Battle", "Auto", "Character", "Defense", "Setting"}
-    for _, folderName in ipairs(folderNames) do
-        local header = frame:FindFirstChild(folderName .. "Header")
-        local label = header and header:FindFirstChild(folderName .. "Label")
-        if label then
-            label.Text = labels[folderName]
-        end
-    end
-end
-
 local statusFolderHeader, statusFolderButton = makeAccordionHeader("Status", 2, "Status", false)
 local STATUS_ACCENT = Color3.fromRGB(54, 125, 170) -- blue/teal category color
 statusFolderHeader.BackgroundColor3 = STATUS_ACCENT
@@ -5740,30 +5716,20 @@ do
     settingLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
     settingLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
-    -- Indonesian language toggle. ON uses the existing Setting folder accent.
-    local INDONESIA_ON_COLOR = SETTING_ACCENT
+    -- Reserved entry for the Multi Language feature integration.
     local multiLanguageButton = Instance.new("TextButton")
     multiLanguageButton.Name = "MultiLanguageButton"
     multiLanguageButton.LayoutOrder = 1
     multiLanguageButton.Size = UDim2.new(0.5, -2, 0, 25)
     multiLanguageButton.BackgroundColor3 = toggleOffColor
     multiLanguageButton.BorderSizePixel = 0
-    multiLanguageButton.Text = "Indonesia"
+    multiLanguageButton.Text = "Multi Language"
     multiLanguageButton.TextColor3 = Color3.new(1, 1, 1)
     multiLanguageButton.TextSize = 9
     multiLanguageButton.Font = Enum.Font.GothamSemibold
     multiLanguageButton.TextWrapped = true
     multiLanguageButton.Parent = settingContent
     Instance.new("UICorner", multiLanguageButton).CornerRadius = UDim.new(0, 7)
-
-    multiLanguageButton.Activated:Connect(function()
-        indonesiaLanguageEnabled = not indonesiaLanguageEnabled
-        multiLanguageButton:SetAttribute("IndonesiaEnabled", indonesiaLanguageEnabled)
-        multiLanguageButton.BackgroundColor3 = indonesiaLanguageEnabled
-            and INDONESIA_ON_COLOR
-            or toggleOffColor
-        applyLanguage()
-    end)
 
     local settingExpanded = false
     settingContent:SetAttribute("Expanded", false)
@@ -5774,8 +5740,6 @@ do
         settingButton.Text = settingExpanded and "-" or "+"
     end)
 end
-
-applyLanguage()
 
 local emotesEnabled = false
 local emotesToggle = Instance.new("TextButton")
