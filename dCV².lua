@@ -3172,10 +3172,11 @@ do
         local floating = make("TextButton", {
             Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
-            BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.30,
-            BorderSizePixel = 0, Text = "âœŠ",
-            TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.GothamBlack,
-            TextSize = 27, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
+            -- Plain orange fill; purple double-ring provides the dEnzCreator accent.
+            -- No emoji/text glyph, avoiding broken-font characters on mobile.
+            BackgroundColor3 = Color3.fromRGB(174, 105, 65), BackgroundTransparency = 0.08,
+            BorderSizePixel = 0, Text = "",
+            AutoButtonColor = false, ZIndex = 20,
         }, floatingOuterRing)
         round(floating, 25)
         make("UIStroke", {
