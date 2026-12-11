@@ -3092,10 +3092,10 @@ do
             local parentOK = pcall(function() gui.Parent = CoreGui end)
             if not parentOK or not gui.Parent then gui.Parent = PlayerGui end
 
-            -- Match the TP Grab panel dimensions exactly: 150 x 245 px.
+            -- Match PlayerGrab width to the live dEnzCreator V2 main panel width.
             local panel = make("Frame", {
                 Name = "PlayerGrabPanel",
-                Size = UDim2.fromOffset(140, 245),
+                Size = UDim2.fromOffset(frame.AbsoluteSize.X, 245),
                 Position = UDim2.new(0, 18, 0.27, 0),
                 BackgroundColor3 = C.panel,
                 BorderSizePixel = 0,
