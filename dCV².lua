@@ -3162,7 +3162,7 @@ do
             local grabPurple = Color3.fromRGB(157, 105, 255)
             local floatingOuterRing = make("Frame", {
                 Name = "FloatingGrabOuterPurpleRing", AnchorPoint = Vector2.new(1, 0),
-                Position = UDim2.new(1, -8, 0.24, 0), Size = UDim2.fromOffset(56, 56),
+                Position = UDim2.new(0, 150, 0.27, 0), Size = UDim2.fromOffset(56, 56),
                 BackgroundTransparency = 1, BorderSizePixel = 0,
                 ZIndex = 19, Active = false, Selectable = false,
             }, gui)
@@ -3176,8 +3176,8 @@ do
                 Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
                 BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.30,
                 BorderSizePixel = 0, Text = "ðŸ¤ª",
-                TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.GothamBlack,
-                TextSize = 43, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
+                TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.SourceSans,
+                TextSize = 40, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
             }, floatingOuterRing)
             round(floating, 25)
             make("UIStroke", {
