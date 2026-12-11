@@ -2950,7 +2950,9 @@ local function makeAccordionHeader(name, order, labelText, initiallyExpanded)
     return bar, toggle
 end
 
--- Language state: OFF restores the original English UI; ON applies Indonesian.
+
+-- Indonesian language toggle: changes folder labels only in this stage.
+-- OFF restores the original English labels. Status values/data are never overwritten.
 local indonesiaLanguageEnabled = false
 local languageLabels = {
     Status = "Status", Battle = "Pertarungan", Auto = "Otomatis",
@@ -2964,16 +2966,10 @@ local function applyLanguage()
     local labels = indonesiaLanguageEnabled and languageLabels or englishLabels
     local folderNames = {"Status", "Battle", "Auto", "Character", "Defense", "Setting"}
     for _, folderName in ipairs(folderNames) do
-        local label = frame:FindFirstChild(folderName .. "Header")
-        label = label and label:FindFirstChild(folderName .. "Label")
-        if label then label.Text = labels[folderName] end
-    end
-    local statusText = runtimeBlock
-    if statusText then
-        if indonesiaLanguageEnabled then
-            statusText.Text = '<font size="9">Waktu Aktif: 0m 0s</font>\n<font size="9">Waktu Musim: 0m 0s</font>\n<font size="9">Waktu Aktual: 0m 0s</font>\n<font size="9">Siklus Farm: 0</font>\n<font size="9">Jumlah Permen: 0</font>\n<font size="9">Pendapatan Harian: --</font>'
-        else
-            statusText.Text = '<font size="9">Runtime: 0m 0s</font>\n<font size="9">Season Time: 0m 0s</font>\n<font size="9">Actual Time: 0m 0s</font>\n<font size="9">Farm Cycle: 0</font>\n<font size="9">Candy Count: 0</font>\n<font size="9">Daily Earning: --</font>'
+        local header = frame:FindFirstChild(folderName .. "Header")
+        local label = header and header:FindFirstChild(folderName .. "Label")
+        if label then
+            label.Text = labels[folderName]
         end
     end
 end
@@ -5744,9 +5740,8 @@ do
     settingLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
     settingLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
-    -- Stage 1: Indonesia language toggle UI. Translation wiring is added in the next stage.
-    local INDONESIA_ON_COLOR = SETTING_ACCENT -- Match the Setting folder background exactly
-
+    -- Indonesian language toggle. ON uses the existing Setting folder accent.
+    local INDONESIA_ON_COLOR = SETTING_ACCENT
     local multiLanguageButton = Instance.new("TextButton")
     multiLanguageButton.Name = "MultiLanguageButton"
     multiLanguageButton.LayoutOrder = 1
