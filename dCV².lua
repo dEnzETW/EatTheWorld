@@ -3089,13 +3089,13 @@ do
             gui.ResetOnSpawn = false
             gui.IgnoreGuiInset = true
             gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-            local parentOK = pcall(function() gui.Parent = CoreGui end)
-            if not parentOK or not gui.Parent then gui.Parent = PlayerGui end
+    local parentOK = pcall(function() gui.Parent = CoreGui end)
+    if not parentOK or not gui.Parent then gui.Parent = PlayerGui end
 
-            -- Match PlayerGrab width to the live dEnzCreator V2 main panel width.
+            -- Match PlayerGrab width to the dEnzCreator V2 main panel's X offset.
             local panel = make("Frame", {
                 Name = "PlayerGrabPanel",
-                Size = UDim2.fromOffset(frame.AbsoluteSize.X, 245),
+                Size = UDim2.fromOffset(140, 245),
                 Position = UDim2.new(0, 18, 0.27, 0),
                 BackgroundColor3 = C.panel,
                 BorderSizePixel = 0,
@@ -3155,35 +3155,32 @@ do
                 PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
             }, list)
 
-            -- Floating hand/Grab button and purple ring removed per revision.
-
         -- Fixed floating Grab control: black translucent circle, oversized silver gesture icon,
-            -- and dEnzCreator-purple double ring. Position is intentionally locked.
-            local grabPurple = Color3.fromRGB(157, 105, 255)
-            local floatingOuterRing = make("Frame", {
-                Name = "FloatingGrabOuterPurpleRing", AnchorPoint = Vector2.new(1, 0),
-                Position = UDim2.new(1, -8, 0.24, 0), Size = UDim2.fromOffset(56, 56),
-                BackgroundTransparency = 1, BorderSizePixel = 0,
-                ZIndex = 19, Active = false, Selectable = false,
-            }, gui)
-            round(floatingOuterRing, 28)
-            make("UIStroke", {
-                Color = grabPurple, Thickness = 2, Transparency = 0.08,
-            }, floatingOuterRing)
+        -- and dEnzCreator-purple double ring. Position is intentionally locked.
+        local grabPurple = Color3.fromRGB(157, 105, 255)
+        local floatingOuterRing = make("Frame", {
+            Name = "FloatingGrabOuterPurpleRing", AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -8, 0.24, 0), Size = UDim2.fromOffset(56, 56),
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+            ZIndex = 19, Active = false, Selectable = false,
+        }, gui)
+        round(floatingOuterRing, 28)
+        make("UIStroke", {
+            Color = grabPurple, Thickness = 2, Transparency = 0.08,
+        }, floatingOuterRing)
 
-            local floating = make("TextButton", {
-                Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
-                BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.30,
-                BorderSizePixel = 0, Text = "ðŸ¤ª",
-                TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.GothamBlack,
-                TextSize = 30, TextScaled = false, TextWrapped = false,
-                AutoButtonColor = false, ZIndex = 20,
-            }, floatingOuterRing)
-            round(floating, 25)
-            make("UIStroke", {
-                Color = grabPurple, Thickness = 2, Transparency = 0,
-            }, floating)
+        local floating = make("TextButton", {
+            Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
+            BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.30,
+            BorderSizePixel = 0, Text = "ðŸ–•",
+            TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.GothamBlack,
+            TextSize = 43, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
+        }, floatingOuterRing)
+        round(floating, 25)
+        make("UIStroke", {
+            Color = grabPurple, Thickness = 2, Transparency = 0,
+        }, floating)
 
             local reopen = make("TextButton", {
                 Name = "ReopenPlayerGrab", Position = UDim2.fromOffset(18, 70),
