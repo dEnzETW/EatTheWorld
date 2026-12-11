@@ -5692,55 +5692,6 @@ do
     end)
 end
 
--- Setting folder: follows the same proven scoped accordion pattern as Defense.
-do
-    local SETTING_ACCENT = Color3.fromRGB(91, 105, 143)
-    local settingHeader, settingButton = makeAccordionHeader("Setting", 12, "Setting", false)
-    settingHeader.BackgroundColor3 = SETTING_ACCENT
-    settingButton.BackgroundColor3 = SETTING_ACCENT
-
-    local settingContent = Instance.new("Frame")
-    settingContent.Name = "SettingContent"
-    settingContent.LayoutOrder = 13
-    settingContent.Size = UDim2.new(1, 0, 0, 0)
-    settingContent.AutomaticSize = Enum.AutomaticSize.Y
-    settingContent.BackgroundTransparency = 1
-    settingContent.Visible = false
-    settingContent.Parent = frame
-
-    local settingLayout = Instance.new("UIGridLayout", settingContent)
-    settingLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    settingLayout.CellSize = UDim2.new(0.5, -2, 0, 25)
-    settingLayout.CellPadding = UDim2.fromOffset(4, 4)
-    settingLayout.FillDirectionMaxCells = 2
-    settingLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-    settingLayout.VerticalAlignment = Enum.VerticalAlignment.Top
-
-    -- Reserved entry for the Multi Language feature integration.
-    local multiLanguageButton = Instance.new("TextButton")
-    multiLanguageButton.Name = "MultiLanguageButton"
-    multiLanguageButton.LayoutOrder = 1
-    multiLanguageButton.Size = UDim2.new(0.5, -2, 0, 25)
-    multiLanguageButton.BackgroundColor3 = toggleOffColor
-    multiLanguageButton.BorderSizePixel = 0
-    multiLanguageButton.Text = "Multi Language"
-    multiLanguageButton.TextColor3 = Color3.new(1, 1, 1)
-    multiLanguageButton.TextSize = 9
-    multiLanguageButton.Font = Enum.Font.GothamSemibold
-    multiLanguageButton.TextWrapped = true
-    multiLanguageButton.Parent = settingContent
-    Instance.new("UICorner", multiLanguageButton).CornerRadius = UDim.new(0, 7)
-
-    local settingExpanded = false
-    settingContent:SetAttribute("Expanded", false)
-    settingButton.Activated:Connect(function()
-        settingExpanded = not settingExpanded
-        settingContent:SetAttribute("Expanded", settingExpanded)
-        settingContent.Visible = settingExpanded
-        settingButton.Text = settingExpanded and "-" or "+"
-    end)
-end
-
 local emotesEnabled = false
 local emotesToggle = Instance.new("TextButton")
 emotesToggle.Name = "EmotesToggle"
@@ -6632,13 +6583,6 @@ minimize.Activated:Connect(function()
     if frame:FindFirstChild("DefenseContent") then
         frame:FindFirstChild("DefenseContent").Visible =
             not minimized and frame:FindFirstChild("DefenseContent"):GetAttribute("Expanded") == true
-    end
-    if frame:FindFirstChild("SettingHeader") then
-        frame:FindFirstChild("SettingHeader").Visible = not minimized
-    end
-    if frame:FindFirstChild("SettingContent") then
-        frame:FindFirstChild("SettingContent").Visible =
-            not minimized and frame:FindFirstChild("SettingContent"):GetAttribute("Expanded") == true
     end
     statusFolderHeader.Visible = not minimized
     statusContent.Visible = not minimized and statusExpanded
