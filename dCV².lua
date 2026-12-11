@@ -3522,8 +3522,8 @@ do
 
             local panel = Instance.new("Frame")
             panel.Name = "BlinkGrabPanel"
-            panel.Size = UDim2.fromOffset(150, 245)
-            panel.Position = UDim2.new(0, 18, 0.3, 0)
+            panel.Size = UDim2.fromOffset(140, 200)
+            panel.Position = UDim2.new(0, 18, 0.27, 0)
             panel.BackgroundColor3 = UI.Theme.Background
             panel.BorderSizePixel = 0
             panel.ClipsDescendants = true
@@ -3565,26 +3565,11 @@ do
             reopen.Parent = gui
             Instance.new("UICorner", reopen).CornerRadius = UDim.new(0, 8)
 
-            local function makeLabel(text, y, height, size)
-                local obj = Instance.new("TextLabel")
-                obj.Size = UDim2.new(1, -16, 0, height)
-                obj.Position = UDim2.fromOffset(8, y)
-                obj.BackgroundTransparency = 1
-                obj.Text = text
-                obj.TextColor3 = UI.Theme.Text
-                obj.TextSize = size or 11
-                obj.Font = Enum.Font.Gotham
-                obj.TextXAlignment = Enum.TextXAlignment.Left
-                obj.TextWrapped = true
-                obj.Parent = panel
-                return obj
-            end
-
             local title = Instance.new("TextLabel")
             title.Name = "Title"
             title.BackgroundTransparency = 1
             title.Position = UDim2.fromOffset(10, 0)
-            title.Size = UDim2.new(1, -48, 1, 0)
+            title.Size = UDim2.new(1, -83, 1, 0)
             title.Text = "Blink Grab"
             title.TextColor3 = UI.Theme.Text
             title.TextSize = 11
@@ -3592,80 +3577,53 @@ do
             title.TextXAlignment = Enum.TextXAlignment.Left
             title.Parent = header
 
+            local refresh = Instance.new("TextButton")
+            refresh.Name = "RefreshButton"
+            refresh.Position = UDim2.new(1, -65, 0, 5)
+            refresh.Size = UDim2.fromOffset(35, 24)
+            refresh.BackgroundColor3 = UI.Theme.Row
+            refresh.BorderSizePixel = 0
+            refresh.Text = "Refresh"
+            refresh.TextColor3 = UI.Theme.Text
+            refresh.Font = Enum.Font.GothamMedium
+            refresh.TextSize = 8
+            refresh.Parent = header
+            Instance.new("UICorner", refresh).CornerRadius = UDim.new(0, 6)
+
             local close = Instance.new("TextButton")
             close.Name = "CloseButton"
-            close.Position = UDim2.new(1, -31, 0, 5)
-            close.Size = UDim2.fromOffset(25, 25)
+            close.Position = UDim2.new(1, -28, 0, 5)
+            close.Size = UDim2.fromOffset(23, 24)
             close.BackgroundColor3 = UI.Theme.Row
             close.BorderSizePixel = 0
-            close.Text = "Ã—"
+            close.Text = "X"
             close.TextColor3 = UI.Theme.Text
             close.Font = Enum.Font.GothamBold
-            close.TextSize = 16
+            close.TextSize = 15
             close.Parent = header
             Instance.new("UICorner", close).CornerRadius = UDim.new(0, 7)
 
-            title.Active = true
-            local dragging = false
-            local dragInput = nil
-            local dragStart = nil
-            local startPosition = nil
-            local inputChangedConnection = nil
-            local inputEndedConnection = nil
-
-            header.InputBegan:Connect(function(input)
-                if input.UserInputType == Enum.UserInputType.MouseButton1
-                    or input.UserInputType == Enum.UserInputType.Touch then
-                    dragging = true
-                    dragStart = input.Position
-                    startPosition = panel.Position
-                    dragInput = input
-
-                    input.Changed:Connect(function()
-                        if input.UserInputState == Enum.UserInputState.End then
-                            dragging = false
-                            dragInput = nil
-                        end
-                    end)
-                end
-            end)
-
-            header.InputChanged:Connect(function(input)
-                if input.UserInputType == Enum.UserInputType.MouseMovement
-                    or input.UserInputType == Enum.UserInputType.Touch then
-                    dragInput = input
-                end
-            end)
-
-            inputChangedConnection = UserInputService.InputChanged:Connect(function(input)
-                if dragging and (input == dragInput
-                    or input.UserInputType == Enum.UserInputType.MouseMovement) then
-                    local delta = input.Position - dragStart
-                    panel.Position = UDim2.new(
-                        startPosition.X.Scale,
-                        startPosition.X.Offset + delta.X,
-                        startPosition.Y.Scale,
-                        startPosition.Y.Offset + delta.Y
-                    )
-                end
-            end)
-            local status = makeLabel("OFF | Pilih target", 32, 30, 10)
-            status.TextColor3 = UI.Theme.Muted
-            local targetInfo = makeLabel("Target: -", 62, 20, 10)
-
             local playerList = Instance.new("ScrollingFrame")
-            playerList.Size = UDim2.new(1, -16, 0, 112)
-            playerList.Position = UDim2.fromOffset(8, 86)
+            playerList.Name = "PlayerList"
+            playerList.Size = UDim2.new(1, -16, 0, 154)
+            playerList.Position = UDim2.fromOffset(8, 39)
             playerList.BackgroundColor3 = UI.Theme.Row
             playerList.BorderSizePixel = 0
-            playerList.ScrollBarThickness = 3
+            playerList.ScrollBarThickness = 2
             playerList.AutomaticCanvasSize = Enum.AutomaticSize.Y
             playerList.CanvasSize = UDim2.new()
             playerList.Parent = panel
             Instance.new("UICorner", playerList).CornerRadius = UDim.new(0, 6)
             local layout = Instance.new("UIListLayout")
-            layout.Padding = UDim.new(0, 3)
+            layout.Padding = UDim.new(0, 1)
+            layout.SortOrder = Enum.SortOrder.LayoutOrder
             layout.Parent = playerList
+            local listPadding = Instance.new("UIPadding")
+            listPadding.PaddingTop = UDim.new(0, 2)
+            listPadding.PaddingBottom = UDim.new(0, 2)
+            listPadding.PaddingLeft = UDim.new(0, 3)
+            listPadding.PaddingRight = UDim.new(0, 3)
+            listPadding.Parent = playerList
 
             local selectedTarget, running, runToken = nil, false, 0
             local followConnection = nil
@@ -3676,9 +3634,9 @@ do
             local function updateTargetRowColors()
                 for player, button in pairs(targetButtons) do
                     if button and button.Parent then
-                        button.BackgroundColor3 =
-                            (running and player == selectedTarget)
-                            and ACTIVE_ROW_COLOR or NORMAL_ROW_COLOR
+                        local active = running and player == selectedTarget
+                        button.BackgroundColor3 = active and ACTIVE_ROW_COLOR or NORMAL_ROW_COLOR
+                        button.Text = active and "ON" or "OFF"
                     end
                 end
             end
@@ -3691,9 +3649,9 @@ do
             local SUCCESS_PAUSE = 0.20
             local CYCLE_RETRY_DELAY = GRAB_RETRY_INTERVAL
 
+            -- Status text intentionally omitted to match PlayerGrab's compact layout.
             local function setStatus(message, color)
-                status.Text = message
-                status.TextColor3 = color or UI.Theme.Muted
+                -- No visible status label; keep the original worker flow unchanged.
             end
 
             local function getAliveCharacter(who)
@@ -3765,7 +3723,6 @@ do
 
             local function beginTarget(target)
                 selectedTarget = target
-                targetInfo.Text = "Target: @" .. target.Name
                 setStatus("Target dipilih | follow aktif", Color3.fromRGB(100, 220, 150))
             end
 
@@ -3936,32 +3893,84 @@ do
 
             local function refreshPlayers()
                 for _, child in ipairs(playerList:GetChildren()) do
-                    if child:IsA("TextButton") then child:Destroy() end
+                    if child:IsA("GuiObject") and child ~= layout and child ~= listPadding then
+                        child:Destroy()
+                    end
                 end
                 table.clear(targetButtons)
                 local targets = {}
-                for _, p in ipairs(Players:GetPlayers()) do
-                    if p ~= LocalPlayer then table.insert(targets, p) end
+                local seenUserIds = {}
+                for _, player in ipairs(Players:GetPlayers()) do
+                    if player ~= LocalPlayer and not seenUserIds[player.UserId] then
+                        seenUserIds[player.UserId] = true
+                        table.insert(targets, player)
+                    end
                 end
                 table.sort(targets, function(a, b)
-                    return string.lower(a.Name) < string.lower(b.Name)
+                    local an, bn = string.lower(a.Name), string.lower(b.Name)
+                    if an == bn then return a.UserId < b.UserId end
+                    return an < bn
                 end)
-                for _, target in ipairs(targets) do
-                    local button = Instance.new("TextButton")
-                    button.Size = UDim2.new(1, -4, 0, 24)
-                    button.BackgroundColor3 = NORMAL_ROW_COLOR
-                    button.BorderSizePixel = 0
-                    button.Text = target.DisplayName .. "  (@" .. target.Name .. ")"
-                    button.TextColor3 = UI.Theme.Text
-                    button.TextSize = 8
-                    button.Font = Enum.Font.Gotham
-                    button.Parent = playerList
-                    targetButtons[target] = button
-                    Instance.new("UICorner", button).CornerRadius = UDim.new(0, 5)
-                    button.Activated:Connect(function() toggleTarget(target) end)
+                if selectedTarget and selectedTarget.Parent ~= Players then
+                    selectedTarget = nil
+                    if running then stopRun("Target keluar | posisi dikembalikan") end
                 end
+                if #targets == 0 then
+                    local empty = Instance.new("TextLabel")
+                    empty.Name = "EmptyLabel"
+                    empty.Size = UDim2.new(1, -4, 0, 24)
+                    empty.BackgroundTransparency = 1
+                    empty.Text = "No other players"
+                    empty.TextColor3 = UI.Theme.Muted
+                    empty.Font = Enum.Font.Gotham
+                    empty.TextSize = 9
+                    empty.Parent = playerList
+                    return
+                end
+                for index, target in ipairs(targets) do
+                    local row = Instance.new("Frame")
+                    row.Name = "Player_" .. target.UserId
+                    row.Size = UDim2.new(1, -4, 0, 16)
+                    row.BackgroundColor3 = UI.Theme.Row
+                    row.BorderSizePixel = 0
+                    row.LayoutOrder = index
+                    row.Parent = playerList
+                    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+
+                    local name = Instance.new("TextLabel")
+                    name.BackgroundTransparency = 1
+                    name.Position = UDim2.fromOffset(7, 0)
+                    name.Size = UDim2.new(1, -42, 1, 0)
+                    name.Font = Enum.Font.GothamMedium
+                    name.Text = target.DisplayName .. "  (@" .. target.Name .. ")"
+                    name.TextColor3 = UI.Theme.Text
+                    name.TextSize = 8
+                    name.TextTruncate = Enum.TextTruncate.AtEnd
+                    name.TextXAlignment = Enum.TextXAlignment.Left
+                    name.Parent = row
+
+                    local button = Instance.new("TextButton")
+                    button.Position = UDim2.new(1, -34, 0, 1)
+                    button.Size = UDim2.fromOffset(29, 14)
+                    button.BackgroundColor3 = (running and selectedTarget == target)
+                        and ACTIVE_ROW_COLOR or NORMAL_ROW_COLOR
+                    button.BorderSizePixel = 0
+                    button.Text = (running and selectedTarget == target) and "ON" or "OFF"
+                    button.TextColor3 = UI.Theme.Text
+                    button.Font = Enum.Font.GothamBold
+                    button.TextSize = 8
+                    button.Parent = row
+                    Instance.new("UICorner", button).CornerRadius = UDim.new(0, 12)
+                    targetButtons[target] = button
+                    button.Activated:Connect(function()
+                        toggleTarget(target)
+                        updateTargetRowColors()
+                    end)
+                end
+                updateTargetRowColors()
             end
 
+            refresh.Activated:Connect(refreshPlayers)
             local playerAddedConnection = Players.PlayerAdded:Connect(function()
                 task.defer(refreshPlayers)
             end)
