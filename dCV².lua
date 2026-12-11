@@ -4628,6 +4628,118 @@ do
         end)
     end
 
+
+    -- Velocity: MountEiger REV5 Speed logic, display name only changed to Velocity.
+    -- Keep the original Heartbeat movement calculation and editable default value 100.
+    do
+        local velocityEnabled = false
+        local velocityValue = 100
+        local velocityConnection = nil
+
+        local function setVelocityEnabled(enabled)
+            velocityEnabled = enabled == true
+            if velocityConnection then
+                velocityConnection:Disconnect()
+                velocityConnection = nil
+            end
+
+            if velocityEnabled then
+                velocityConnection = RunService.Heartbeat:Connect(function(delta)
+                    if not gui or not gui.Parent or not velocityEnabled then
+                        return
+                    end
+
+                    local character = player.Character
+                    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+                    local root = character and character:FindFirstChild("HumanoidRootPart")
+
+                    if humanoid and root and humanoid.Health > 0 then
+                        root.Anchored = false
+                        local moveDirection = humanoid.MoveDirection
+                        if moveDirection.Magnitude > 0 then
+                            local nextPosition = root.Position + moveDirection * velocityValue * delta
+                            root.CFrame = CFrame.new(nextPosition, nextPosition + root.CFrame.LookVector)
+                        end
+                    end
+                end)
+            end
+
+            velocityToggle.BackgroundColor3 = velocityEnabled and BATTLE_ACCENT or Color3.fromRGB(54, 52, 76)
+        end
+
+        local velocityToggle = Instance.new("TextButton")
+        velocityToggle.Name = "VelocityToggle"
+        velocityToggle.LayoutOrder = 6
+        velocityToggle.Size = UDim2.new(0.5, -2, 0, 25)
+        velocityToggle.BackgroundColor3 = Color3.fromRGB(54, 52, 76)
+        velocityToggle.BorderSizePixel = 0
+        velocityToggle.Text = ""
+        velocityToggle.AutoButtonColor = false
+        velocityToggle.Parent = battleContent
+        Instance.new("UICorner", velocityToggle).CornerRadius = UDim.new(0, 7)
+
+        local velocityLabel = Instance.new("TextLabel")
+        velocityLabel.Name = "VelocityLabel"
+        velocityLabel.BackgroundTransparency = 1
+        velocityLabel.Position = UDim2.new(0, 5, 0, 0)
+        velocityLabel.Size = UDim2.new(1, -36, 1, 0)
+        velocityLabel.Font = Enum.Font.GothamSemibold
+        velocityLabel.Text = "Velocity"
+        velocityLabel.TextColor3 = Color3.new(1, 1, 1)
+        velocityLabel.TextSize = 9
+        velocityLabel.TextXAlignment = Enum.TextXAlignment.Left
+        velocityLabel.Parent = velocityToggle
+
+        local velocityBox = Instance.new("TextBox")
+        velocityBox.Name = "VelocityValue"
+        velocityBox.Size = UDim2.new(0, 29, 0, 21)
+        velocityBox.Position = UDim2.new(1, -32, 0.5, -10)
+        velocityBox.BackgroundColor3 = Color3.fromRGB(38, 38, 52)
+        velocityBox.BorderSizePixel = 0
+        velocityBox.Text = tostring(velocityValue)
+        velocityBox.PlaceholderText = "100"
+        velocityBox.TextColor3 = Color3.new(1, 1, 1)
+        velocityBox.TextSize = 9
+        velocityBox.Font = Enum.Font.GothamBold
+        velocityBox.ClearTextOnFocus = false
+        velocityBox.MultiLine = false
+        velocityBox.TextXAlignment = Enum.TextXAlignment.Center
+        velocityBox.ZIndex = velocityToggle.ZIndex + 1
+        velocityBox.Parent = velocityToggle
+        Instance.new("UICorner", velocityBox).CornerRadius = UDim.new(0, 5)
+
+        local velocityStroke = Instance.new("UIStroke")
+        velocityStroke.Color = Color3.fromRGB(104, 93, 160)
+        velocityStroke.Thickness = 1
+        velocityStroke.Transparency = 0.25
+        velocityStroke.Parent = velocityBox
+
+        velocityBox.Focused:Connect(function()
+            velocityToggle:SetAttribute("EditingValue", true)
+        end)
+        velocityBox.FocusLost:Connect(function()
+            velocityToggle:SetAttribute("EditingValue", false)
+            local entered = tonumber(velocityBox.Text)
+            if entered and entered >= 0 and entered < math.huge then
+                velocityValue = entered
+            end
+            velocityBox.Text = tostring(velocityValue)
+        end)
+
+        velocityToggle.Activated:Connect(function()
+            if velocityBox:IsFocused() then return end
+            setVelocityEnabled(not velocityEnabled)
+        end)
+
+        gui.Destroying:Connect(function()
+            velocityEnabled = false
+            if velocityConnection then
+                velocityConnection:Disconnect()
+                velocityConnection = nil
+            end
+        end)
+    end
+
 end
 
 local autoFolderHeader, controlsFolderButton = makeAccordionHeader("Auto", 6, "Auto", false)
