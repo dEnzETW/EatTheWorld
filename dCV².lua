@@ -3378,7 +3378,6 @@ do
             local reopenDragStart = nil
             local reopenStartPosition = nil
             local reopenWasDragged = false
-            local reopenPointerType = nil
 
             track(reopen.InputBegan:Connect(function(input)
                 if input.UserInputType ~= Enum.UserInputType.MouseButton1
@@ -3387,53 +3386,35 @@ do
                 end
                 reopenDragging = true
                 reopenWasDragged = false
-                reopenPointerType = input.UserInputType
+                reopenDragInput = input
                 reopenDragStart = input.Position
                 reopenStartPosition = reopen.Position
-                reopenDragInput = nil
-            end))
-
-            -- GuiObject.InputChanged supplies the active touch movement object.
-            -- UIS.InputChanged is then matched against that object; this is
-            -- required for reliable touch dragging on mobile executors.
-            track(reopen.InputChanged:Connect(function(input)
-                if input.UserInputType == Enum.UserInputType.Touch
-                    or input.UserInputType == Enum.UserInputType.MouseMovement then
-                    reopenDragInput = input
-                end
             end))
 
             track(UserInputService.InputChanged:Connect(function(input)
                 if not reopenDragging then return end
-                local isMouseMove = reopenPointerType == Enum.UserInputType.MouseButton1
-                    and input.UserInputType == Enum.UserInputType.MouseMovement
-                local isTouchMove = reopenPointerType == Enum.UserInputType.Touch
-                    and input == reopenDragInput
-                if not isMouseMove and not isTouchMove then return end
-
-                local delta = input.Position - reopenDragStart
-                if math.abs(delta.X) > 4 or math.abs(delta.Y) > 4 then
-                    reopenWasDragged = true
+                if input == reopenDragInput
+                    or input.UserInputType == Enum.UserInputType.MouseMovement then
+                    local delta = input.Position - reopenDragStart
+                    if math.abs(delta.X) > 4 or math.abs(delta.Y) > 4 then
+                        reopenWasDragged = true
+                    end
+                    local movedPosition = UDim2.new(
+                        reopenStartPosition.X.Scale,
+                        reopenStartPosition.X.Offset + delta.X,
+                        reopenStartPosition.Y.Scale,
+                        reopenStartPosition.Y.Offset + delta.Y
+                    )
+                    reopen.Position = movedPosition
+                    panel.Position = movedPosition
                 end
-                local movedPosition = UDim2.new(
-                    reopenStartPosition.X.Scale,
-                    reopenStartPosition.X.Offset + delta.X,
-                    reopenStartPosition.Y.Scale,
-                    reopenStartPosition.Y.Offset + delta.Y
-                )
-                reopen.Position = movedPosition
-                panel.Position = movedPosition
             end))
 
             track(UserInputService.InputEnded:Connect(function(input)
-                local touchEnded = reopenPointerType == Enum.UserInputType.Touch
-                    and input.UserInputType == Enum.UserInputType.Touch
-                local mouseEnded = reopenPointerType == Enum.UserInputType.MouseButton1
-                    and input.UserInputType == Enum.UserInputType.MouseButton1
-                if touchEnded or mouseEnded then
+                if input == reopenDragInput
+                    or input.UserInputType == Enum.UserInputType.MouseButton1 then
                     reopenDragging = false
                     reopenDragInput = nil
-                    reopenPointerType = nil
                 end
             end))
 
