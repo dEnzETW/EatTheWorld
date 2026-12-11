@@ -4528,6 +4528,106 @@ do
         end)
     end
 
+    -- Ragdoll: ported from MountEiger REV5 (ragdollCharacter / unragdollCharacter).
+    -- One compact feature block; preserves the existing Battle grid dimensions.
+    do
+        local ragdollEnabled = false
+        local ragdollAttachments = {}
+        local ragdollConstraints = {}
+        local ragdollMotors = {}
+
+        local ragdollToggle = Instance.new("TextButton")
+        ragdollToggle.Name = "RagdollToggle"
+        ragdollToggle.LayoutOrder = 5
+        ragdollToggle.Size = UDim2.new(0.5, -2, 0, 25)
+        ragdollToggle.BackgroundColor3 = Color3.fromRGB(54, 52, 76)
+        ragdollToggle.BorderSizePixel = 0
+        ragdollToggle.Text = "Ragdoll"
+        ragdollToggle.TextColor3 = Color3.new(1, 1, 1)
+        ragdollToggle.TextSize = 9
+        ragdollToggle.Font = Enum.Font.GothamSemibold
+        ragdollToggle.TextWrapped = true
+        ragdollToggle.AutoButtonColor = false
+        ragdollToggle.Parent = battleContent
+        Instance.new("UICorner", ragdollToggle).CornerRadius = UDim.new(0, 7)
+
+        local function restoreRagdoll()
+            local character = player.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            if humanoid then
+                humanoid.AutoRotate = true
+                humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+            end
+            for _, constraint in ipairs(ragdollConstraints) do
+                if constraint and constraint.Parent then pcall(function() constraint:Destroy() end) end
+            end
+            for _, attachment in ipairs(ragdollAttachments) do
+                if attachment and attachment.Parent then pcall(function() attachment:Destroy() end) end
+            end
+            for _, motor in ipairs(ragdollMotors) do
+                if motor and motor.Parent then pcall(function() motor.Enabled = true end) end
+            end
+            table.clear(ragdollConstraints)
+            table.clear(ragdollAttachments)
+            table.clear(ragdollMotors)
+        end
+
+        local function applyRagdoll()
+            local character = player.Character
+            if not character then return end
+            local humanoid = character:FindFirstChildOfClass("Humanoid")
+            if humanoid then
+                humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+                humanoid.AutoRotate = false
+            end
+            for _, motor in ipairs(character:GetDescendants()) do
+                if motor:IsA("Motor6D") and motor.Part0 and motor.Part1 and motor.Enabled then
+                    local a0 = Instance.new("Attachment")
+                    local a1 = Instance.new("Attachment")
+                    a0.CFrame = motor.C0
+                    a1.CFrame = motor.C1
+                    a0.Parent = motor.Part0
+                    a1.Parent = motor.Part1
+
+                    local socket = Instance.new("BallSocketConstraint")
+                    socket.Attachment0 = a0
+                    socket.Attachment1 = a1
+                    socket.LimitsEnabled = true
+                    socket.TwistLimitsEnabled = true
+                    socket.UpperAngle = 45
+                    socket.TwistLowerAngle = -45
+                    socket.TwistUpperAngle = 45
+                    socket.Parent = motor.Part0
+
+                    table.insert(ragdollAttachments, a0)
+                    table.insert(ragdollAttachments, a1)
+                    table.insert(ragdollConstraints, socket)
+                    table.insert(ragdollMotors, motor)
+                    motor.Enabled = false
+                end
+            end
+        end
+
+        local function setRagdollEnabled(enabled)
+            ragdollEnabled = enabled == true
+            if ragdollEnabled then
+                applyRagdoll()
+            else
+                restoreRagdoll()
+            end
+            ragdollToggle.BackgroundColor3 = ragdollEnabled and BATTLE_ACCENT or Color3.fromRGB(54, 52, 76)
+        end
+
+        ragdollToggle.Activated:Connect(function()
+            setRagdollEnabled(not ragdollEnabled)
+        end)
+
+        gui.Destroying:Connect(function()
+            ragdollEnabled = false
+            restoreRagdoll()
+        end)
+    end
+
 end
 
 local autoFolderHeader, controlsFolderButton = makeAccordionHeader("Auto", 6, "Auto", false)
