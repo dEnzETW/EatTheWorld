@@ -5716,20 +5716,44 @@ do
     settingLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
     settingLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
-    -- Reserved entry for the Multi Language feature integration.
+    -- Multi Language: tap to cycle through the seven supported languages.
+    local languageOptions = {
+        { code = "id", name = "Indonesia", title = "Bahasa diganti", body = "Bahasa panel: Indonesia" },
+        { code = "en", name = "English", title = "Language changed", body = "Panel language: English" },
+        { code = "ja", name = "æ—¥æœ¬èªž", title = "è¨€èªžã‚’å¤‰æ›´ã—ã¾ã—ãŸ", body = "ãƒ‘ãƒãƒ«è¨€èªž: æ—¥æœ¬èªž" },
+        { code = "ko", name = "í•œêµ­ì–´", title = "ì–¸ì–´ ë³€ê²½ë¨", body = "íŒ¨ë„ ì–¸ì–´: í•œêµ­ì–´" },
+        { code = "zh", name = "ä¸­æ–‡", title = "è¯­è¨€å·²æ›´æ”¹", body = "é¢æ¿è¯­è¨€ï¼šä¸­æ–‡" },
+        { code = "es", name = "EspaÃ±ol", title = "Idioma cambiado", body = "Idioma del panel: EspaÃ±ol" },
+        { code = "ru", name = "Ð ÑƒÑÑÐºÐ¸Ð¹", title = "Ð¯Ð·Ñ‹Ðº Ð¸Ð·Ð¼ÐµÐ½Ñ‘Ð½", body = "Ð¯Ð·Ñ‹Ðº Ð¿Ð°Ð½ÐµÐ»Ð¸: Ð ÑƒÑÑÐºÐ¸Ð¹" },
+    }
+    local selectedLanguageIndex = 1
+
     local multiLanguageButton = Instance.new("TextButton")
     multiLanguageButton.Name = "MultiLanguageButton"
     multiLanguageButton.LayoutOrder = 1
     multiLanguageButton.Size = UDim2.new(0.5, -2, 0, 25)
     multiLanguageButton.BackgroundColor3 = toggleOffColor
     multiLanguageButton.BorderSizePixel = 0
-    multiLanguageButton.Text = "Multi Language"
+    multiLanguageButton.Text = "Language: " .. languageOptions[selectedLanguageIndex].name
     multiLanguageButton.TextColor3 = Color3.new(1, 1, 1)
     multiLanguageButton.TextSize = 9
     multiLanguageButton.Font = Enum.Font.GothamSemibold
     multiLanguageButton.TextWrapped = true
     multiLanguageButton.Parent = settingContent
     Instance.new("UICorner", multiLanguageButton).CornerRadius = UDim.new(0, 7)
+
+    multiLanguageButton.Activated:Connect(function()
+        selectedLanguageIndex = (selectedLanguageIndex % #languageOptions) + 1
+        local selectedLanguage = languageOptions[selectedLanguageIndex]
+        multiLanguageButton.Text = "Language: " .. selectedLanguage.name
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification", {
+                Title = selectedLanguage.title,
+                Text = selectedLanguage.body,
+                Duration = 2.5
+            })
+        end)
+    end)
 
     local settingExpanded = false
     settingContent:SetAttribute("Expanded", false)
