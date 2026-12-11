@@ -2950,6 +2950,34 @@ local function makeAccordionHeader(name, order, labelText, initiallyExpanded)
     return bar, toggle
 end
 
+-- Language state: OFF restores the original English UI; ON applies Indonesian.
+local indonesiaLanguageEnabled = false
+local languageLabels = {
+    Status = "Status", Battle = "Pertarungan", Auto = "Otomatis",
+    Character = "Karakter", Defense = "Pertahanan", Setting = "Pengaturan"
+}
+local englishLabels = {
+    Status = "Status", Battle = "Battle", Auto = "Auto",
+    Character = "Character", Defense = "Defense", Setting = "Setting"
+}
+local function applyLanguage()
+    local labels = indonesiaLanguageEnabled and languageLabels or englishLabels
+    local folderNames = {"Status", "Battle", "Auto", "Character", "Defense", "Setting"}
+    for _, folderName in ipairs(folderNames) do
+        local label = frame:FindFirstChild(folderName .. "Header")
+        label = label and label:FindFirstChild(folderName .. "Label")
+        if label then label.Text = labels[folderName] end
+    end
+    local statusText = runtimeBlock
+    if statusText then
+        if indonesiaLanguageEnabled then
+            statusText.Text = '<font size="9">Waktu Aktif: 0m 0s</font>\n<font size="9">Waktu Musim: 0m 0s</font>\n<font size="9">Waktu Aktual: 0m 0s</font>\n<font size="9">Siklus Farm: 0</font>\n<font size="9">Jumlah Permen: 0</font>\n<font size="9">Pendapatan Harian: --</font>'
+        else
+            statusText.Text = '<font size="9">Runtime: 0m 0s</font>\n<font size="9">Season Time: 0m 0s</font>\n<font size="9">Actual Time: 0m 0s</font>\n<font size="9">Farm Cycle: 0</font>\n<font size="9">Candy Count: 0</font>\n<font size="9">Daily Earning: --</font>'
+        end
+    end
+end
+
 local statusFolderHeader, statusFolderButton = makeAccordionHeader("Status", 2, "Status", false)
 local STATUS_ACCENT = Color3.fromRGB(54, 125, 170) -- blue/teal category color
 statusFolderHeader.BackgroundColor3 = STATUS_ACCENT
@@ -5717,8 +5745,7 @@ do
     settingLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
     -- Stage 1: Indonesia language toggle UI. Translation wiring is added in the next stage.
-    local INDONESIA_ON_COLOR = Color3.fromRGB(107, 142, 35) -- Olive Drab / army olive
-    local indonesiaLanguageEnabled = false
+    local INDONESIA_ON_COLOR = SETTING_ACCENT -- Match the Setting folder background exactly
 
     local multiLanguageButton = Instance.new("TextButton")
     multiLanguageButton.Name = "MultiLanguageButton"
@@ -5740,6 +5767,7 @@ do
         multiLanguageButton.BackgroundColor3 = indonesiaLanguageEnabled
             and INDONESIA_ON_COLOR
             or toggleOffColor
+        applyLanguage()
     end)
 
     local settingExpanded = false
@@ -5751,6 +5779,8 @@ do
         settingButton.Text = settingExpanded and "-" or "+"
     end)
 end
+
+applyLanguage()
 
 local emotesEnabled = false
 local emotesToggle = Instance.new("TextButton")
