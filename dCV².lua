@@ -3365,8 +3365,68 @@ do
 
             track(refresh.Activated:Connect(refreshPlayers))
         track(floating.Activated:Connect(executeOnce))
-                track(close.Activated:Connect(function() panel.Visible = false; reopen.Visible = true end))
-            track(reopen.Activated:Connect(function() panel.Visible = true; reopen.Visible = false end))
+                track(close.Activated:Connect(function()
+                    reopen.Position = panel.Position
+                    panel.Visible = false
+                    reopen.Visible = true
+                end))
+
+            -- The minimized PlayerGrab chip is draggable too. Dragging it moves
+            -- the restored panel's anchor; a click without movement reopens it.
+            local reopenDragging = false
+            local reopenDragInput = nil
+            local reopenDragStart = nil
+            local reopenStartPosition = nil
+            local reopenWasDragged = false
+
+            track(reopen.InputBegan:Connect(function(input)
+                if input.UserInputType ~= Enum.UserInputType.MouseButton1
+                    and input.UserInputType ~= Enum.UserInputType.Touch then
+                    return
+                end
+                reopenDragging = true
+                reopenWasDragged = false
+                reopenDragInput = input
+                reopenDragStart = input.Position
+                reopenStartPosition = reopen.Position
+            end))
+
+            track(UserInputService.InputChanged:Connect(function(input)
+                if not reopenDragging then return end
+                if input == reopenDragInput
+                    or input.UserInputType == Enum.UserInputType.MouseMovement then
+                    local delta = input.Position - reopenDragStart
+                    if math.abs(delta.X) > 4 or math.abs(delta.Y) > 4 then
+                        reopenWasDragged = true
+                    end
+                    local movedPosition = UDim2.new(
+                        reopenStartPosition.X.Scale,
+                        reopenStartPosition.X.Offset + delta.X,
+                        reopenStartPosition.Y.Scale,
+                        reopenStartPosition.Y.Offset + delta.Y
+                    )
+                    reopen.Position = movedPosition
+                    panel.Position = movedPosition
+                end
+            end))
+
+            track(UserInputService.InputEnded:Connect(function(input)
+                if input == reopenDragInput
+                    or input.UserInputType == Enum.UserInputType.MouseButton1 then
+                    reopenDragging = false
+                    reopenDragInput = nil
+                end
+            end))
+
+            track(reopen.Activated:Connect(function()
+                if reopenWasDragged then
+                    reopenWasDragged = false
+                    return
+                end
+                panel.Position = reopen.Position
+                panel.Visible = true
+                reopen.Visible = false
+            end))
 
             -- The player panel header remains draggable; the floating EXEC button stays fixed.
             local dragging, dragStart, startPosition = false, nil, nil
