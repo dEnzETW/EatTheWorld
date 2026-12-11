@@ -3095,7 +3095,7 @@ do
             -- Match PlayerGrab width to the dEnzCreator V2 main panel's X offset.
             local panel = make("Frame", {
                 Name = "PlayerGrabPanel",
-                Size = UDim2.fromOffset(140, 245),
+                Size = UDim2.fromOffset(140, 200),
                 Position = UDim2.new(0, 18, 0.27, 0),
                 BackgroundColor3 = C.panel,
                 BorderSizePixel = 0,
@@ -3141,7 +3141,7 @@ do
             round(refresh, 6)
             local list = make("ScrollingFrame", {
                 Name = "PlayerList", Position = UDim2.fromOffset(8, 78),
-                Size = UDim2.new(1, -16, 0, 157), BackgroundColor3 = C.row,
+                Size = UDim2.new(1, -16, 0, 112), BackgroundColor3 = C.row,
                 BackgroundTransparency = 0, BorderSizePixel = 0,
                 ScrollBarThickness = 2, ScrollBarImageColor3 = C.muted,
                 CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -3173,9 +3173,9 @@ do
             Name = "FloatingExecuteButton", AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
             BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.30,
-            BorderSizePixel = 0, Text = "ðŸ–•",
+            BorderSizePixel = 0, Text = "âœŠ",
             TextColor3 = Color3.fromRGB(235, 235, 240), Font = Enum.Font.GothamBlack,
-            TextSize = 43, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
+            TextSize = 27, TextScaled = false, AutoButtonColor = false, ZIndex = 20,
         }, floatingOuterRing)
         round(floating, 25)
         make("UIStroke", {
@@ -3303,9 +3303,9 @@ do
             end
 
             local function updatePanelHeight()
-                -- Fixed outer dimensions match TP Grab; the player list scrolls when needed.
-                panel.Size = UDim2.fromOffset(150, 245)
-                list.Size = UDim2.new(1, -16, 0, 157)
+                -- Fixed 140Ã—200 outer dimensions; the player list scrolls when needed.
+                panel.Size = UDim2.fromOffset(140, 200)
+                list.Size = UDim2.new(1, -16, 0, 112)
                 list.CanvasPosition = Vector2.new(0, 0)
             end
 
