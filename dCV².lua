@@ -4259,7 +4259,7 @@ do
             outer.Size = UDim2.fromOffset(50, 50)
             outer.AnchorPoint = Vector2.new(0.5, 0.5)
             -- Fixed position matching the upper-right placement in the user's screenshot.
-            outer.Position = UDim2.new(0.955, 0, 0.335, 0)
+            outer.Position = UDim2.new(0.955, 0, 0.315, 0)
             outer.BackgroundColor3 = Color3.fromRGB(120, 78, 190)
             outer.BorderSizePixel = 0
             outer.Active = true
