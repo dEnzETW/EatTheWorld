@@ -3455,6 +3455,623 @@ do
         end)
     end
 
+    -- Blink Grab: MountEiger REV5 BLINKGRAB_PANEL_FIX implementation.
+    -- Kept in its own scope so it cannot overwrite PlayerGrab's private variables.
+    do
+        local Players = game:GetService("Players")
+        local CoreGui = game:GetService("CoreGui")
+        local RunService = game:GetService("RunService")
+        local UserInputService = game:GetService("UserInputService")
+        local LocalPlayer = Players.LocalPlayer
+
+        local UI = { Theme = {
+            Background = Color3.fromRGB(7, 10, 27),
+            Header = Color3.fromRGB(7, 10, 27),
+            Border = Color3.fromRGB(83, 99, 226),
+            Text = Color3.fromRGB(245, 247, 255),
+            Muted = Color3.fromRGB(190, 197, 220),
+            Off = Color3.fromRGB(15, 20, 43),
+            Auto = Color3.fromRGB(17, 103, 190),
+            Row = Color3.fromRGB(17, 22, 48),
+        } }
+
+        local teleportGrabUI = nil
+        local teleportGrabStop = nil
+        local teleportGrabCleanup = nil
+
+        -- Original MountEiger Blink Grab panel and follow/grab cycle.
+        local function CreateTeleportGrabUI()
+            if teleportGrabUI then
+                teleportGrabUI:Destroy()
+                teleportGrabUI = nil
+            end
+            local FOLLOW_CLEARANCE = 1.0 -- jarak kosong adaptif antar badan
+            local GRAB_RETRY_INTERVAL = 0.12 -- uji respons cepat; satu request per interval
+            local SAFETY_TIMEOUT = 45
+            local RETURN_TO_ORIGIN = true
+            local GUI_NAME = "DENZ_TP_GRAB_AUTO_V19"
+
+            pcall(function()
+                local old = (gethui and gethui():FindFirstChild(GUI_NAME))
+                    or CoreGui:FindFirstChild(GUI_NAME)
+                    or LocalPlayer:WaitForChild("PlayerGui"):FindFirstChild(GUI_NAME)
+                if old then old:Destroy() end
+            end)
+
+            local gui = Instance.new("ScreenGui")
+            gui.Name = GUI_NAME
+            gui.ResetOnSpawn = false
+            gui.IgnoreGuiInset = true
+            local parented = false
+            pcall(function()
+                if type(gethui) == "function" then
+                    local h = gethui()
+                    if typeof(h) == "Instance" then
+                        gui.Parent = h
+                        parented = gui.Parent == h
+                    end
+                end
+            end)
+            if not parented then
+                pcall(function()
+                    gui.Parent = CoreGui
+                    parented = gui.Parent == CoreGui
+                end)
+            end
+            if not parented then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+            local panel = Instance.new("Frame")
+            panel.Name = "BlinkGrabPanel"
+            panel.Size = UDim2.fromOffset(150, 245)
+            panel.Position = UDim2.new(0, 18, 0.3, 0)
+            panel.BackgroundColor3 = UI.Theme.Background
+            panel.BorderSizePixel = 0
+            panel.ClipsDescendants = true
+            panel.Parent = gui
+            Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 11)
+            local stroke = Instance.new("UIStroke")
+            stroke.Color = UI.Theme.Border
+            stroke.Thickness = 2
+            stroke.Transparency = 0.12
+            stroke.Parent = panel
+
+            -- Match PlayerGrab's 34px header, title treatment, and close control.
+            local header = Instance.new("Frame")
+            header.Name = "Header"
+            header.Size = UDim2.new(1, 0, 0, 34)
+            header.BackgroundColor3 = UI.Theme.Header
+            header.BorderSizePixel = 0
+            header.Active = true
+            header.Parent = panel
+            Instance.new("UICorner", header).CornerRadius = UDim.new(0, 10)
+            local headerFill = Instance.new("Frame")
+            headerFill.Position = UDim2.new(0, 0, 1, -9)
+            headerFill.Size = UDim2.new(1, 0, 0, 9)
+            headerFill.BackgroundColor3 = UI.Theme.Header
+            headerFill.BorderSizePixel = 0
+            headerFill.Parent = header
+
+            local reopen = Instance.new("TextButton")
+            reopen.Name = "ReopenBlinkGrab"
+            reopen.Position = UDim2.fromOffset(18, 70)
+            reopen.Size = UDim2.fromOffset(92, 28)
+            reopen.BackgroundColor3 = UI.Theme.Header
+            reopen.BorderSizePixel = 0
+            reopen.Text = "Blink Grab"
+            reopen.TextColor3 = UI.Theme.Text
+            reopen.Font = Enum.Font.GothamBold
+            reopen.TextSize = 10
+            reopen.Visible = false
+            reopen.Parent = gui
+            Instance.new("UICorner", reopen).CornerRadius = UDim.new(0, 8)
+
+            local function makeLabel(text, y, height, size)
+                local obj = Instance.new("TextLabel")
+                obj.Size = UDim2.new(1, -16, 0, height)
+                obj.Position = UDim2.fromOffset(8, y)
+                obj.BackgroundTransparency = 1
+                obj.Text = text
+                obj.TextColor3 = UI.Theme.Text
+                obj.TextSize = size or 11
+                obj.Font = Enum.Font.Gotham
+                obj.TextXAlignment = Enum.TextXAlignment.Left
+                obj.TextWrapped = true
+                obj.Parent = panel
+                return obj
+            end
+
+            local title = Instance.new("TextLabel")
+            title.Name = "Title"
+            title.BackgroundTransparency = 1
+            title.Position = UDim2.fromOffset(10, 0)
+            title.Size = UDim2.new(1, -48, 1, 0)
+            title.Text = "Blink Grab"
+            title.TextColor3 = UI.Theme.Text
+            title.TextSize = 11
+            title.Font = Enum.Font.GothamBold
+            title.TextXAlignment = Enum.TextXAlignment.Left
+            title.Parent = header
+
+            local close = Instance.new("TextButton")
+            close.Name = "CloseButton"
+            close.Position = UDim2.new(1, -31, 0, 5)
+            close.Size = UDim2.fromOffset(25, 25)
+            close.BackgroundColor3 = UI.Theme.Row
+            close.BorderSizePixel = 0
+            close.Text = "Ã—"
+            close.TextColor3 = UI.Theme.Text
+            close.Font = Enum.Font.GothamBold
+            close.TextSize = 16
+            close.Parent = header
+            Instance.new("UICorner", close).CornerRadius = UDim.new(0, 7)
+
+            title.Active = true
+            local dragging = false
+            local dragInput = nil
+            local dragStart = nil
+            local startPosition = nil
+            local inputChangedConnection = nil
+            local inputEndedConnection = nil
+
+            header.InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1
+                    or input.UserInputType == Enum.UserInputType.Touch then
+                    dragging = true
+                    dragStart = input.Position
+                    startPosition = panel.Position
+                    dragInput = input
+
+                    input.Changed:Connect(function()
+                        if input.UserInputState == Enum.UserInputState.End then
+                            dragging = false
+                            dragInput = nil
+                        end
+                    end)
+                end
+            end)
+
+            header.InputChanged:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseMovement
+                    or input.UserInputType == Enum.UserInputType.Touch then
+                    dragInput = input
+                end
+            end)
+
+            inputChangedConnection = UserInputService.InputChanged:Connect(function(input)
+                if dragging and (input == dragInput
+                    or input.UserInputType == Enum.UserInputType.MouseMovement) then
+                    local delta = input.Position - dragStart
+                    panel.Position = UDim2.new(
+                        startPosition.X.Scale,
+                        startPosition.X.Offset + delta.X,
+                        startPosition.Y.Scale,
+                        startPosition.Y.Offset + delta.Y
+                    )
+                end
+            end)
+            local status = makeLabel("OFF | Pilih target", 32, 30, 10)
+            status.TextColor3 = UI.Theme.Muted
+            local targetInfo = makeLabel("Target: -", 62, 20, 10)
+
+            local playerList = Instance.new("ScrollingFrame")
+            playerList.Size = UDim2.new(1, -16, 0, 112)
+            playerList.Position = UDim2.fromOffset(8, 86)
+            playerList.BackgroundColor3 = UI.Theme.Row
+            playerList.BorderSizePixel = 0
+            playerList.ScrollBarThickness = 3
+            playerList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+            playerList.CanvasSize = UDim2.new()
+            playerList.Parent = panel
+            Instance.new("UICorner", playerList).CornerRadius = UDim.new(0, 6)
+            local layout = Instance.new("UIListLayout")
+            layout.Padding = UDim.new(0, 3)
+            layout.Parent = playerList
+
+            local selectedTarget, running, runToken = nil, false, 0
+            local followConnection = nil
+            local targetButtons = {}
+            local NORMAL_ROW_COLOR = UI.Theme.Off
+            local ACTIVE_ROW_COLOR = UI.Theme.Auto
+
+            local function updateTargetRowColors()
+                for player, button in pairs(targetButtons) do
+                    if button and button.Parent then
+                        button.BackgroundColor3 =
+                            (running and player == selectedTarget)
+                            and ACTIVE_ROW_COLOR or NORMAL_ROW_COLOR
+                    end
+                end
+            end
+            local cycleState = "OFF"
+            local grabSentAt = 0
+            local targetYBeforeGrab = nil
+            local successPauseUntil = 0
+            local GRAB_SUCCESS_RISE = 1.25
+            local GRAB_SUCCESS_WINDOW = 0.55
+            local SUCCESS_PAUSE = 0.20
+            local CYCLE_RETRY_DELAY = GRAB_RETRY_INTERVAL
+
+            local function setStatus(message, color)
+                status.Text = message
+                status.TextColor3 = color or UI.Theme.Muted
+            end
+
+            local function getAliveCharacter(who)
+                local character = who and who.Character
+                if not character then return nil, nil, nil end
+                local humanoid = character:FindFirstChildOfClass("Humanoid")
+                local root = character:FindFirstChild("HumanoidRootPart")
+                if not humanoid or not root or humanoid.Health <= 0 then return nil, nil, nil end
+                return character, humanoid, root
+            end
+
+            local function stopFollow()
+                if followConnection then
+                    followConnection:Disconnect()
+                    followConnection = nil
+                end
+            end
+
+            local originPivot = nil
+            local huntStartedAt = 0
+
+            local function stopRun(reason)
+                running = false
+                runToken += 1
+                stopFollow()
+                cycleState = "OFF"
+                if RETURN_TO_ORIGIN and originPivot then
+                    local currentCharacter = LocalPlayer.Character
+                    if currentCharacter then
+                        pcall(function()
+                            currentCharacter:PivotTo(originPivot)
+                        end)
+                    end
+                end
+                originPivot = nil
+                updateTargetRowColors()
+                setStatus(reason or "OFF", Color3.fromRGB(255, 180, 90))
+            end
+
+            teleportGrabStop = stopRun
+
+            local closeConnection = close.Activated:Connect(function()
+                if running then
+                    stopRun("OFF | Blink Grab panel closed")
+                end
+                panel.Visible = false
+                reopen.Visible = true
+            end)
+            local reopenConnection = reopen.Activated:Connect(function()
+                panel.Visible = true
+                reopen.Visible = false
+            end)
+
+            local function sendGrabRequest()
+                local replicatedStorage = game:GetService("ReplicatedStorage")
+                local localEvents = replicatedStorage:FindFirstChild("LocalEvents")
+                local grabEvent = localEvents and localEvents:FindFirstChild("Grab")
+
+                if not grabEvent or not grabEvent:IsA("BindableEvent") then
+                    return false, "ReplicatedStorage.LocalEvents.Grab (BindableEvent) tidak ditemukan"
+                end
+
+                local ok, err = pcall(function()
+                    grabEvent:Fire()
+                end)
+                if not ok then return false, tostring(err) end
+                return true
+            end
+
+            local function beginTarget(target)
+                selectedTarget = target
+                targetInfo.Text = "Target: @" .. target.Name
+                setStatus("Target dipilih | follow aktif", Color3.fromRGB(100, 220, 150))
+            end
+
+            local function startHunt()
+                local target = selectedTarget
+                if not target then
+                    setStatus("Pilih target dahulu", Color3.fromRGB(255, 180, 90))
+                    return
+                end
+
+                local _, _, myRoot = getAliveCharacter(LocalPlayer)
+                local _, _, targetRoot = getAliveCharacter(target)
+                if not myRoot or not targetRoot then
+                    setStatus("Character / target belum siap", Color3.fromRGB(255, 180, 90))
+                    return
+                end
+
+                running = true
+                runToken += 1
+                local token = runToken
+                originPivot = LocalPlayer.Character:GetPivot()
+                huntStartedAt = os.clock()
+                cycleState = "FOLLOW"
+                grabSentAt = 0
+                targetYBeforeGrab = nil
+                successPauseUntil = 0
+                updateTargetRowColors()
+                setStatus("ON | memburu @" .. target.Name, Color3.fromRGB(100, 220, 150))
+
+                followConnection = RunService.Heartbeat:Connect(function()
+                    if not running or token ~= runToken then return end
+                    if not target or target.Parent ~= Players then
+                        stopRun("Target keluar | OFF")
+                        return
+                    end
+
+                    local targetCharacter, targetHumanoid, currentTargetRoot = getAliveCharacter(target)
+                    local myCharacter, myHumanoid, currentMyRoot = getAliveCharacter(LocalPlayer)
+                    if not targetCharacter or not targetHumanoid or not currentTargetRoot
+                        or not myCharacter or not myHumanoid or not currentMyRoot then
+                        stopRun("Character hilang / mati | OFF")
+                        return
+                    end
+
+                    local now = os.clock()
+                    if SAFETY_TIMEOUT > 0 and now - huntStartedAt >= SAFETY_TIMEOUT then
+                        stopRun("Safety timeout | OFF")
+                        return
+                    end
+
+                    -- Setelah target terangkat, hentikan follow dan Grab sejenak,
+                    -- lalu mulai siklus berburu target yang sama selama ON.
+                    if cycleState == "SUCCESS_PAUSE" then
+                        if now < successPauseUntil then
+                            return
+                        end
+                        cycleState = "FOLLOW"
+                        grabSentAt = 0
+                        targetYBeforeGrab = nil
+                        setStatus("ON | berburu ulang @" .. target.Name,
+                            Color3.fromRGB(100, 220, 150))
+                    end
+
+                    -- Konfirmasi praktis: target naik setidaknya 1.25 stud
+                    -- dalam 1.4 detik setelah request Grab. Ini indikator visual,
+                    -- bukan konfirmasi server resmi.
+                    if cycleState == "WAIT_RESULT" then
+                        local rise = currentTargetRoot.Position.Y - targetYBeforeGrab
+                        if rise >= GRAB_SUCCESS_RISE then
+                            cycleState = "SUCCESS_PAUSE"
+                            successPauseUntil = now + SUCCESS_PAUSE
+                            setStatus("GRAB terdeteksi | lanjut berburu",
+                                Color3.fromRGB(100, 220, 150))
+                            return
+                        elseif now - grabSentAt >= GRAB_SUCCESS_WINDOW then
+                            cycleState = "FOLLOW"
+                            targetYBeforeGrab = nil
+                            setStatus("Belum terdeteksi | follow + retry",
+                                Color3.fromRGB(255, 180, 90))
+                        end
+                        -- Sengaja tidak return: karakter tetap mengikuti target
+                        -- selama menunggu hasil Grab.
+                    end
+
+                    if cycleState == "FOLLOW" or cycleState == "WAIT_RESULT" then
+                        -- Jarak adaptif: setengah kedalaman kedua HumanoidRootPart
+                        -- ditambah clearance 1 stud antar badan.
+                        local adaptiveDistance =
+                            (currentMyRoot.Size.Z * 0.5)
+                            + (currentTargetRoot.Size.Z * 0.5)
+                            + FOLLOW_CLEARANCE
+
+                        -- Prediksi pendek agar posisi follow tidak tertinggal
+                        -- ketika target sedang bergerak.
+                        local targetVelocity = currentTargetRoot.AssemblyLinearVelocity
+                        local predictionTime = 0.10
+                        local predictedTargetPosition =
+                            currentTargetRoot.Position + targetVelocity * predictionTime
+
+                        local behindPosition = predictedTargetPosition
+                            - currentTargetRoot.CFrame.LookVector * adaptiveDistance
+
+                        -- Tanpa Raycast: ikuti ketinggian target secara langsung.
+                        -- Ini menghindari status tertahan karena ground tidak terdeteksi.
+                        local targetFootY = currentTargetRoot.Position.Y
+                            - targetHumanoid.HipHeight
+                            - (currentTargetRoot.Size.Y * 0.5)
+
+                        local myStandingHeight = myHumanoid.HipHeight
+                            + (currentMyRoot.Size.Y * 0.5)
+
+                        local followRootY = targetFootY + myStandingHeight
+
+                        local desiredRootPosition = Vector3.new(
+                            behindPosition.X,
+                            followRootY,
+                            behindPosition.Z
+                        )
+                        local desiredRootCFrame = CFrame.lookAt(
+                            desiredRootPosition,
+                            desiredRootPosition + currentTargetRoot.CFrame.LookVector,
+                            Vector3.yAxis
+                        )
+                        local pivotRelativeToRoot = currentMyRoot.CFrame:ToObjectSpace(myCharacter:GetPivot())
+                        local desiredPivot = desiredRootCFrame * pivotRelativeToRoot
+
+                        local moved = pcall(function()
+                            myCharacter:PivotTo(desiredPivot)
+                        end)
+                        if not moved then
+                            setStatus("PivotTo gagal | Follow tertahan",
+                                Color3.fromRGB(255, 180, 90))
+                            return
+                        end
+
+                        -- Grab segera setelah posisi follow diperbarui, lalu retry
+                        -- tiap 0.12 detik. Follow tetap berjalan selama menunggu.
+                        if grabSentAt == 0 or now - grabSentAt >= GRAB_RETRY_INTERVAL then
+                            grabSentAt = now
+                            targetYBeforeGrab = currentTargetRoot.Position.Y
+                            local sent, reason = sendGrabRequest()
+                            if sent then
+                                cycleState = "WAIT_RESULT"
+                                setStatus("INSTANT GRAB | follow aktif",
+                                    Color3.fromRGB(100, 220, 150))
+                            else
+                                setStatus("Remote error: " .. tostring(reason),
+                                    Color3.fromRGB(255, 120, 100))
+                            end
+                        end
+                    end
+                end)
+            end
+
+            local function toggleTarget(target)
+                if running and selectedTarget == target then
+                    stopRun("OFF | @" .. target.Name)
+                    return
+                end
+
+                if running then
+                    stopRun("Target diganti")
+                end
+
+                beginTarget(target)
+                startHunt()
+            end
+
+            local function refreshPlayers()
+                for _, child in ipairs(playerList:GetChildren()) do
+                    if child:IsA("TextButton") then child:Destroy() end
+                end
+                table.clear(targetButtons)
+                local targets = {}
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if p ~= LocalPlayer then table.insert(targets, p) end
+                end
+                table.sort(targets, function(a, b)
+                    return string.lower(a.Name) < string.lower(b.Name)
+                end)
+                for _, target in ipairs(targets) do
+                    local button = Instance.new("TextButton")
+                    button.Size = UDim2.new(1, -4, 0, 24)
+                    button.BackgroundColor3 = NORMAL_ROW_COLOR
+                    button.BorderSizePixel = 0
+                    button.Text = target.DisplayName .. "  (@" .. target.Name .. ")"
+                    button.TextColor3 = UI.Theme.Text
+                    button.TextSize = 8
+                    button.Font = Enum.Font.Gotham
+                    button.Parent = playerList
+                    targetButtons[target] = button
+                    Instance.new("UICorner", button).CornerRadius = UDim.new(0, 5)
+                    button.Activated:Connect(function() toggleTarget(target) end)
+                end
+            end
+
+            local playerAddedConnection = Players.PlayerAdded:Connect(function()
+                task.defer(refreshPlayers)
+            end)
+            local playerRemovingConnection = Players.PlayerRemoving:Connect(function(leaving)
+                if leaving == selectedTarget and running then
+                    stopRun("Target keluar | posisi dikembalikan")
+                end
+                task.defer(refreshPlayers)
+            end)
+
+            teleportGrabCleanup = function()
+                dragging = false
+                UserInputService.MouseIconEnabled = true
+                if closeConnection then
+                    closeConnection:Disconnect()
+                    closeConnection = nil
+                end
+                if reopenConnection then
+                    reopenConnection:Disconnect()
+                    reopenConnection = nil
+                end
+                if inputChangedConnection then
+                    inputChangedConnection:Disconnect()
+                    inputChangedConnection = nil
+                end
+                if playerAddedConnection then
+                    playerAddedConnection:Disconnect()
+                    playerAddedConnection = nil
+                end
+                if playerRemovingConnection then
+                    playerRemovingConnection:Disconnect()
+                    playerRemovingConnection = nil
+                end
+            end
+
+            refreshPlayers()
+            teleportGrabUI = gui
+            return gui
+        end
+
+        local BLINK_OFF_COLOR = Color3.fromRGB(54, 52, 76)
+        local blinkGrabEnabled = false
+
+        local blinkGrabToggle = Instance.new("TextButton")
+        blinkGrabToggle.Name = "BlinkGrabToggle"
+        blinkGrabToggle.LayoutOrder = 2
+        blinkGrabToggle.Size = UDim2.new(0.5, -2, 0, 25)
+        blinkGrabToggle.BackgroundColor3 = BLINK_OFF_COLOR
+        blinkGrabToggle.BorderSizePixel = 0
+        blinkGrabToggle.Text = "Blink Grab"
+        blinkGrabToggle.TextColor3 = Color3.new(1, 1, 1)
+        blinkGrabToggle.TextSize = 9
+        blinkGrabToggle.Font = Enum.Font.GothamSemibold
+        blinkGrabToggle.TextWrapped = true
+        blinkGrabToggle.Parent = battleContent
+        Instance.new("UICorner", blinkGrabToggle).CornerRadius = UDim.new(0, 7)
+
+        local function setBlinkGrabEnabled(enabled)
+            enabled = enabled == true
+            if blinkGrabEnabled == enabled then return end
+            blinkGrabEnabled = enabled
+            blinkGrabToggle.BackgroundColor3 = blinkGrabEnabled and BATTLE_ACCENT or BLINK_OFF_COLOR
+
+            if blinkGrabEnabled then
+                local ok, err = pcall(CreateTeleportGrabUI)
+                if not ok then
+                    blinkGrabEnabled = false
+                    blinkGrabToggle.BackgroundColor3 = BLINK_OFF_COLOR
+                    warn("[dEnzCreator] Blink Grab open failed: " .. tostring(err))
+                end
+            else
+                if teleportGrabStop then
+                    pcall(teleportGrabStop, "OFF | Blink Grab ditutup")
+                end
+                if teleportGrabCleanup then
+                    pcall(teleportGrabCleanup)
+                end
+                teleportGrabStop = nil
+                teleportGrabCleanup = nil
+                if teleportGrabUI then
+                    local oldGui = teleportGrabUI
+                    teleportGrabUI = nil
+                    pcall(function() oldGui:Destroy() end)
+                end
+            end
+        end
+
+        blinkGrabToggle.Activated:Connect(function()
+            setBlinkGrabEnabled(not blinkGrabEnabled)
+        end)
+
+        -- Closing the main dEnzCreator window also stops the external Blink Grab panel/worker.
+        gui.Destroying:Connect(function()
+            blinkGrabEnabled = false
+            if teleportGrabStop then
+                pcall(teleportGrabStop, "OFF | dEnzCreator ditutup")
+            end
+            if teleportGrabCleanup then
+                pcall(teleportGrabCleanup)
+            end
+            teleportGrabStop = nil
+            teleportGrabCleanup = nil
+            if teleportGrabUI then
+                local oldGui = teleportGrabUI
+                teleportGrabUI = nil
+                pcall(function() oldGui:Destroy() end)
+            end
+        end)
+    end
+
 end
 
 local autoFolderHeader, controlsFolderButton = makeAccordionHeader("Auto", 6, "Auto", false)
