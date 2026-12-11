@@ -3115,43 +3115,38 @@ do
             }, header)
             make("TextLabel", {
                 BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 0),
-                Size = UDim2.new(1, -48, 1, 0), Font = Enum.Font.GothamBold,
+                Size = UDim2.new(1, -83, 1, 0), Font = Enum.Font.GothamBold,
                 Text = "PlayerGrab", TextColor3 = C.text, TextSize = 11,
                 TextXAlignment = Enum.TextXAlignment.Left,
             }, header)
+            local refresh = make("TextButton", {
+                Position = UDim2.new(1, -65, 0, 5), Size = UDim2.fromOffset(35, 24),
+                BackgroundColor3 = C.row, BorderSizePixel = 0, Text = "Refresh",
+                TextColor3 = C.text, Font = Enum.Font.GothamMedium, TextSize = 8,
+            }, header)
+            round(refresh, 6)
             local close = make("TextButton", {
-                Position = UDim2.new(1, -31, 0, 5), Size = UDim2.fromOffset(25, 25),
+                Position = UDim2.new(1, -28, 0, 5), Size = UDim2.fromOffset(23, 24),
                 BackgroundColor3 = C.row, BorderSizePixel = 0, Text = "X",
-                TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 16,
+                TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 15,
             }, header)
             round(close, 7)
 
-            local status = make("TextLabel", {
-                BackgroundTransparency = 1, Position = UDim2.fromOffset(7, 36),
-                Size = UDim2.new(1, -14, 0, 17), Font = Enum.Font.Gotham,
-                Text = "OFF | Choose a player", TextColor3 = C.muted, TextSize = 9,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                TextTruncate = Enum.TextTruncate.AtEnd,
-            }, panel)
-            local refresh = make("TextButton", {
-                Position = UDim2.new(1, -53, 0, 54), Size = UDim2.fromOffset(46, 20),
-                BackgroundColor3 = C.row, BorderSizePixel = 0, Text = "Refresh",
-                TextColor3 = C.text, Font = Enum.Font.GothamMedium, TextSize = 9,
-            }, panel)
-            round(refresh, 6)
+            -- Status line removed to maximize visible player rows.
+            local status = nil
             local list = make("ScrollingFrame", {
-                Name = "PlayerList", Position = UDim2.fromOffset(8, 78),
-                Size = UDim2.new(1, -16, 0, 112), BackgroundColor3 = C.row,
+                Name = "PlayerList", Position = UDim2.fromOffset(8, 39),
+                Size = UDim2.new(1, -16, 0, 154), BackgroundColor3 = C.row,
                 BackgroundTransparency = 0, BorderSizePixel = 0,
                 ScrollBarThickness = 2, ScrollBarImageColor3 = C.muted,
                 CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
             }, panel)
             round(list, 6)
             local listLayout = make("UIListLayout", {
-                Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder,
+                Padding = UDim.new(0, 1), SortOrder = Enum.SortOrder.LayoutOrder,
             }, list)
             make("UIPadding", {
-                PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3),
+                PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2),
                 PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3),
             }, list)
 
@@ -3202,10 +3197,7 @@ do
                 return connection
             end
             local function setStatus(message, color)
-                if status and status.Parent then
-                    status.Text = message
-                    status.TextColor3 = color or C.muted
-                end
+                -- Status text is intentionally hidden; the compact list keeps room for 8 players.
             end
             local function setTarget(player)
                 selectedTarget = player
@@ -3306,7 +3298,7 @@ do
             local function updatePanelHeight()
                 -- Fixed 140Ã—200 outer dimensions; the player list scrolls when needed.
                 panel.Size = UDim2.fromOffset(140, 200)
-                list.Size = UDim2.new(1, -16, 0, 112)
+                list.Size = UDim2.new(1, -16, 0, 154)
                 list.CanvasPosition = Vector2.new(0, 0)
             end
 
@@ -3342,23 +3334,23 @@ do
                 end
                 for index, player in ipairs(roster) do
                     local row = make("Frame", {
-                        Name = "Player_" .. player.UserId, Size = UDim2.new(1, -4, 0, 29),
+                        Name = "Player_" .. player.UserId, Size = UDim2.new(1, -4, 0, 16),
                         BackgroundColor3 = C.row, BorderSizePixel = 0, LayoutOrder = index,
                     }, list)
                     round(row, 6)
                     make("TextLabel", {
                         BackgroundTransparency = 1, Position = UDim2.fromOffset(7, 0),
-                        Size = UDim2.new(1, -49, 1, 0), Font = Enum.Font.GothamMedium,
+                        Size = UDim2.new(1, -42, 1, 0), Font = Enum.Font.GothamMedium,
                         Text = player.DisplayName .. "  (@" .. player.Name .. ")",
-                        TextColor3 = C.text, TextSize = 9,
+                        TextColor3 = C.text, TextSize = 8,
                         TextTruncate = Enum.TextTruncate.AtEnd,
                         TextXAlignment = Enum.TextXAlignment.Left,
                     }, row)
                     local toggle = make("TextButton", {
-                        Position = UDim2.new(1, -40, 0, 3), Size = UDim2.fromOffset(34, 23),
+                        Position = UDim2.new(1, -34, 0, 1), Size = UDim2.fromOffset(29, 14),
                         BackgroundColor3 = selectedTarget == player and C.on or C.off,
                         BorderSizePixel = 0, Text = selectedTarget == player and "ON" or "OFF",
-                        TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 9,
+                        TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 8,
                         AutoButtonColor = true,
                     }, row)
                     round(toggle, 12)
