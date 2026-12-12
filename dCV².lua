@@ -511,20 +511,22 @@ local LOOT_SCAN_DELAY = 0.35
 local LOOT_TOUCH_COOLDOWN = 0.8
 local lastCubeLootScanAt = 0
 local lastCandyLootScanAt = 0
-local lastOrnamentsLootScanAt = 0
 local lootTouchWarned = false
 local cubeLootTargets = {}
 local candyLootTargets = {}
-local ornamentsLootTargets = {}
 local cubeLootLastTouch = setmetatable({}, {__mode = "k"})
 local candyLootLastTouch = setmetatable({}, {__mode = "k"})
-local ornamentsLootLastTouch = setmetatable({}, {__mode = "k"})
 local pendingCandyPickup = setmetatable({}, {__mode = "k"})
-local pendingOrnamentsPickup = setmetatable({}, {__mode = "k"})
+-- Keep Ornaments state inside the existing Candy state table. This avoids
+-- adding more top-level locals to the already large main chunk.
+pendingCandyPickup.ornamentsTargets = {}
+pendingCandyPickup.ornamentsLastTouch = setmetatable({}, {__mode = "k"})
+pendingCandyPickup.ornamentsPending = setmetatable({}, {__mode = "k"})
+pendingCandyPickup.ornamentsLastScanAt = 0
+pendingCandyPickup.ornamentsEarnedTotal = 0
 local lootAddedConnection
 local lootRemovingConnection
 local candyEarnedTotal = 0
-local ornamentsEarnedTotal = 0
 local farmCycleTotal = 0
 
 local function isCubeLoot(obj)
@@ -535,17 +537,13 @@ local function isCandyLoot(obj)
     return obj and obj:IsA("BasePart") and obj.Name == "Candy"
 end
 
-local function isOrnamentsLoot(obj)
-    return obj and obj:IsA("BasePart") and obj.Name == "Ornaments"
-end
-
 local function registerLoot(obj)
     if isCubeLoot(obj) then
         cubeLootTargets[obj] = true
     elseif isCandyLoot(obj) then
         candyLootTargets[obj] = true
-    elseif isOrnamentsLoot(obj) then
-        ornamentsLootTargets[obj] = true
+    elseif obj and obj:IsA("BasePart") and obj.Name == "Ornaments" then
+        pendingCandyPickup.ornamentsTargets[obj] = true
     end
 end
 
@@ -564,12 +562,12 @@ local function unregisterLoot(obj)
         end
     end
 
-    if ornamentsLootTargets[obj] then
-        ornamentsLootTargets[obj] = nil
-        ornamentsLootLastTouch[obj] = nil
-        if pendingOrnamentsPickup[obj] then
-            pendingOrnamentsPickup[obj] = nil
-            ornamentsEarnedTotal = ornamentsEarnedTotal + 1
+    if pendingCandyPickup.ornamentsTargets[obj] then
+        pendingCandyPickup.ornamentsTargets[obj] = nil
+        pendingCandyPickup.ornamentsLastTouch[obj] = nil
+        if pendingCandyPickup.ornamentsPending[obj] then
+            pendingCandyPickup.ornamentsPending[obj] = nil
+            pendingCandyPickup.ornamentsEarnedTotal = pendingCandyPickup.ornamentsEarnedTotal + 1
         end
     end
 end
@@ -655,19 +653,19 @@ local function lootCoinsCandyStep()
     end
 
     -- Ornaments collector uses the same touch, cooldown and confirmed-removal flow as Candy.
-    if now - lastOrnamentsLootScanAt >= LOOT_SCAN_DELAY then
-        lastOrnamentsLootScanAt = now
-        for item in pairs(ornamentsLootTargets) do
+    if now - pendingCandyPickup.ornamentsLastScanAt >= LOOT_SCAN_DELAY then
+        pendingCandyPickup.ornamentsLastScanAt = now
+        for item in pairs(pendingCandyPickup.ornamentsTargets) do
             if item.Parent and canCollectLoot(item, "Ornaments") then
-                local previous = ornamentsLootLastTouch[item] or 0
+                local previous = pendingCandyPickup.ornamentsLastTouch[item] or 0
                 if now - previous >= LOOT_TOUCH_COOLDOWN then
-                    ornamentsLootLastTouch[item] = now
+                    pendingCandyPickup.ornamentsLastTouch[item] = now
                     local touched = pcall(function()
                         firetouchinterest(root, item, 0)
                         firetouchinterest(root, item, 1)
                     end)
                     if touched then
-                        pendingOrnamentsPickup[item] = true
+                        pendingCandyPickup.ornamentsPending[item] = true
                     end
                 end
             elseif not item.Parent then
@@ -3016,11 +3014,11 @@ statusPadding.PaddingBottom = UDim.new(0, 0)
 
 local runtimeBlock = Instance.new("TextLabel")
 runtimeBlock.Name = "RuntimeBlock"
-runtimeBlock.Size = UDim2.new(1, 0, 0, 66)
+runtimeBlock.Size = UDim2.new(1, 0, 0, 77)
 runtimeBlock.BackgroundTransparency = 1
 runtimeBlock.BorderSizePixel = 0
 runtimeBlock.RichText = true
-runtimeBlock.Text = '<font size="9">Runtime: 0m 0s</font>\n<font size="9">Season Time: 0m 0s</font>\n<font size="9">Actual Time: 0m 0s</font>\n<font size="9">Farm Cycle: 0</font>\n<font size="9">Candy Count: 0</font>\n<font size="9">Daily Earning: --</font>'
+runtimeBlock.Text = '<font size="9">Runtime: 0m 0s</font>\n<font size="9">Season Time: 0m 0s</font>\n<font size="9">Actual Time: 0m 0s</font>\n<font size="9">Farm Cycle: 0</font>\n<font size="9">Candy Count: 0</font>\n<font size="9">Ornaments Count: 0</font>\n<font size="9">Daily Earning: --</font>'
 runtimeBlock.TextColor3 = Color3.fromRGB(240, 243, 248)
 runtimeBlock.TextSize = 9
 runtimeBlock.Font = Enum.Font.GothamMedium
@@ -6645,7 +6643,7 @@ end
 local function updateRuntimeMonitor()
     local now = os.clock()
     local candyText = formatThousands(candyEarnedTotal)
-    local ornamentsText = formatThousands(ornamentsEarnedTotal)
+    local ornamentsText = formatThousands(pendingCandyPickup.ornamentsEarnedTotal)
     local upgrades = player:FindFirstChild("Upgrades")
     local maxSizeObject = upgrades and upgrades:FindFirstChild("MaxSize")
     local multiplierObject = upgrades and upgrades:FindFirstChild("Multiplier")
