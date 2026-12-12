@@ -504,22 +504,27 @@ local function getActiveChunksRoot()
 end
 local lootCoinsCandyEnabled = false
 
--- MountEiger Loot Cube + Candy collector.
--- Both target sets register existing Workspace descendants and newly added objects.
--- Candy count increases only after a touched Candy leaves Workspace.
+-- MountEiger Loot Cube + Candy + Ornaments collector.
+-- Each target set registers existing Workspace descendants and newly added objects.
+-- Candy and Ornaments count only after a touched item leaves Workspace.
 local LOOT_SCAN_DELAY = 0.35
 local LOOT_TOUCH_COOLDOWN = 0.8
 local lastCubeLootScanAt = 0
 local lastCandyLootScanAt = 0
+local lastOrnamentsLootScanAt = 0
 local lootTouchWarned = false
 local cubeLootTargets = {}
 local candyLootTargets = {}
+local ornamentsLootTargets = {}
 local cubeLootLastTouch = setmetatable({}, {__mode = "k"})
 local candyLootLastTouch = setmetatable({}, {__mode = "k"})
+local ornamentsLootLastTouch = setmetatable({}, {__mode = "k"})
 local pendingCandyPickup = setmetatable({}, {__mode = "k"})
+local pendingOrnamentsPickup = setmetatable({}, {__mode = "k"})
 local lootAddedConnection
 local lootRemovingConnection
 local candyEarnedTotal = 0
+local ornamentsEarnedTotal = 0
 local farmCycleTotal = 0
 
 local function isCubeLoot(obj)
@@ -530,11 +535,17 @@ local function isCandyLoot(obj)
     return obj and obj:IsA("BasePart") and obj.Name == "Candy"
 end
 
+local function isOrnamentsLoot(obj)
+    return obj and obj:IsA("BasePart") and obj.Name == "Ornaments"
+end
+
 local function registerLoot(obj)
     if isCubeLoot(obj) then
         cubeLootTargets[obj] = true
     elseif isCandyLoot(obj) then
         candyLootTargets[obj] = true
+    elseif isOrnamentsLoot(obj) then
+        ornamentsLootTargets[obj] = true
     end
 end
 
@@ -550,6 +561,15 @@ local function unregisterLoot(obj)
         if pendingCandyPickup[obj] then
             pendingCandyPickup[obj] = nil
             candyEarnedTotal = candyEarnedTotal + 1
+        end
+    end
+
+    if ornamentsLootTargets[obj] then
+        ornamentsLootTargets[obj] = nil
+        ornamentsLootLastTouch[obj] = nil
+        if pendingOrnamentsPickup[obj] then
+            pendingOrnamentsPickup[obj] = nil
+            ornamentsEarnedTotal = ornamentsEarnedTotal + 1
         end
     end
 end
@@ -626,6 +646,28 @@ local function lootCoinsCandyStep()
                     end)
                     if touched then
                         pendingCandyPickup[item] = true
+                    end
+                end
+            elseif not item.Parent then
+                unregisterLoot(item)
+            end
+        end
+    end
+
+    -- Ornaments collector uses the same touch, cooldown and confirmed-removal flow as Candy.
+    if now - lastOrnamentsLootScanAt >= LOOT_SCAN_DELAY then
+        lastOrnamentsLootScanAt = now
+        for item in pairs(ornamentsLootTargets) do
+            if item.Parent and canCollectLoot(item, "Ornaments") then
+                local previous = ornamentsLootLastTouch[item] or 0
+                if now - previous >= LOOT_TOUCH_COOLDOWN then
+                    ornamentsLootLastTouch[item] = now
+                    local touched = pcall(function()
+                        firetouchinterest(root, item, 0)
+                        firetouchinterest(root, item, 1)
+                    end)
+                    if touched then
+                        pendingOrnamentsPickup[item] = true
                     end
                 end
             elseif not item.Parent then
@@ -3268,7 +3310,7 @@ do
                 local thisRun = runGeneration
                 busy = true
                 lastGrabAt = os.clock()
-                setStatus("360Â° positioning | @" .. target.Name, C.on)
+                setStatus("360Ã‚Â° positioning | @" .. target.Name, C.on)
                 local moved, moveError = pcall(function() myChar:PivotTo(desiredPivot) end)
                 if not moved then
                     busy = false
@@ -3276,7 +3318,7 @@ do
                     return
                 end
 
-                -- One-shot action: random 360Â° placement at a 1-stud body gap, then Grab.
+                -- One-shot action: random 360Ã‚Â° placement at a 1-stud body gap, then Grab.
                 -- No origin save, return teleport, wait loop, follow loop, or automatic retry.
                 if thisRun ~= runGeneration or not gui.Parent then busy = false; return end
                 local fired, fireError = pcall(function()
@@ -3296,7 +3338,7 @@ do
             end
 
             local function updatePanelHeight()
-                -- Fixed 140Ã—200 outer dimensions; the player list scrolls when needed.
+                -- Fixed 140Ãƒâ€”200 outer dimensions; the player list scrolls when needed.
                 panel.Size = UDim2.fromOffset(140, 200)
                 list.Size = UDim2.new(1, -16, 0, 154)
                 list.CanvasPosition = Vector2.new(0, 0)
@@ -6603,6 +6645,7 @@ end
 local function updateRuntimeMonitor()
     local now = os.clock()
     local candyText = formatThousands(candyEarnedTotal)
+    local ornamentsText = formatThousands(ornamentsEarnedTotal)
     local upgrades = player:FindFirstChild("Upgrades")
     local maxSizeObject = upgrades and upgrades:FindFirstChild("MaxSize")
     local multiplierObject = upgrades and upgrades:FindFirstChild("Multiplier")
@@ -6618,11 +6661,11 @@ local function updateRuntimeMonitor()
         end
     end
     runtimeBlock.Text = string.format(
-        '<font size="9">Runtime: %s</font>\n<font size="9">Season Time: %s</font>\n<font size="9">Actual Time: %s</font>\n<font size="9">Farm Cycle: %s</font>\n<font size="9">Candy Count: %s</font>\n<font size="9">Daily Earning: %s</font>',
+        '<font size="9">Runtime: %s</font>\n<font size="9">Season Time: %s</font>\n<font size="9">Actual Time: %s</font>\n<font size="9">Farm Cycle: %s</font>\n<font size="9">Candy Count: %s</font>\n<font size="9">Ornaments Count: %s</font>\n<font size="9">Daily Earning: %s</font>',
         formatDuration(now - scriptStartedAt),
         formatDuration(cycleStartedAt and (now - cycleStartedAt) or completedCycleSeconds),
         formatDuration(actualTimeSeconds),
-        formatThousands(farmCycleTotal), candyText, dailyEarning
+        formatThousands(farmCycleTotal), candyText, ornamentsText, dailyEarning
     )
 end
 characterTransitionConnection = player.CharacterAdded:Connect(function(char)
