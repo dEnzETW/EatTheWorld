@@ -506,7 +506,7 @@ local lootCoinsCandyEnabled = false
 
 -- MountEiger Loot Cube + Candy + Ornaments collector.
 -- Each target set registers existing Workspace descendants and newly added objects.
--- Candy and Ornaments count only after a touched item leaves Workspace.
+-- Candy and local-player-owned Ornaments count only after a touched item leaves Workspace.
 local LOOT_SCAN_DELAY = 0.35
 local LOOT_TOUCH_COOLDOWN = 0.8
 local lastCubeLootScanAt = 0
@@ -584,14 +584,8 @@ local function canCollectLoot(item, expectedName)
         return false
     end
 
-    local owner = item:FindFirstChild("Owner")
-    local timeLeft = item:FindFirstChild("TimeLeft")
-    if owner and owner.Value ~= "" and owner.Value ~= player.Name then
-        local remaining = timeLeft and tonumber(timeLeft.Value)
-        if remaining and remaining > 0 then
-            return false
-        end
-    end
+    -- Collect detected loot regardless of who owns it.
+    -- Owner and TimeLeft do not filter Cube, Candy, or Ornament targets.
     return true
 end
 
@@ -652,11 +646,17 @@ local function lootCoinsCandyStep()
         end
     end
 
-    -- Ornaments collector uses the same touch, cooldown and confirmed-removal flow as Candy.
+    -- Ornament: only touch and count items explicitly owned by the local player.
+    -- Keep the same touch/cooldown/removal confirmation pattern as Candy.
     if now - pendingCandyPickup.ornamentsLastScanAt >= LOOT_SCAN_DELAY then
         pendingCandyPickup.ornamentsLastScanAt = now
         for item in pairs(pendingCandyPickup.ornamentsTargets) do
-            if item.Parent and canCollectLoot(item, "Ornament") then
+            local owner = item and item:FindFirstChild("Owner")
+            local ownerValue = owner and owner.Value
+            local isLocalOwner = ownerValue == player.Name
+                or (typeof(ownerValue) == "Instance" and ownerValue.Name == player.Name)
+
+            if item.Parent and canCollectLoot(item, "Ornament") and isLocalOwner then
                 local previous = pendingCandyPickup.ornamentsLastTouch[item] or 0
                 if now - previous >= LOOT_TOUCH_COOLDOWN then
                     pendingCandyPickup.ornamentsLastTouch[item] = now
