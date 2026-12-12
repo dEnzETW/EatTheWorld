@@ -542,7 +542,7 @@ local function registerLoot(obj)
         cubeLootTargets[obj] = true
     elseif isCandyLoot(obj) then
         candyLootTargets[obj] = true
-    elseif obj and obj:IsA("BasePart") and obj.Name == "Ornaments" then
+    elseif obj and obj:IsA("BasePart") and obj.Name == "Ornament" then
         pendingCandyPickup.ornamentsTargets[obj] = true
     end
 end
@@ -656,7 +656,7 @@ local function lootCoinsCandyStep()
     if now - pendingCandyPickup.ornamentsLastScanAt >= LOOT_SCAN_DELAY then
         pendingCandyPickup.ornamentsLastScanAt = now
         for item in pairs(pendingCandyPickup.ornamentsTargets) do
-            if item.Parent and canCollectLoot(item, "Ornaments") then
+            if item.Parent and canCollectLoot(item, "Ornament") then
                 local previous = pendingCandyPickup.ornamentsLastTouch[item] or 0
                 if now - previous >= LOOT_TOUCH_COOLDOWN then
                     pendingCandyPickup.ornamentsLastTouch[item] = now
@@ -3018,7 +3018,7 @@ runtimeBlock.Size = UDim2.new(1, 0, 0, 77)
 runtimeBlock.BackgroundTransparency = 1
 runtimeBlock.BorderSizePixel = 0
 runtimeBlock.RichText = true
-runtimeBlock.Text = '<font size="9">Runtime: 0m 0s</font>\n<font size="9">Season Time: 0m 0s</font>\n<font size="9">Actual Time: 0m 0s</font>\n<font size="9">Farm Cycle: 0</font>\n<font size="9">Candy Count: 0</font>\n<font size="9">Ornaments Count: 0</font>\n<font size="9">Daily Earning: --</font>'
+runtimeBlock.Text = '<font size="9">Runtime: 0m 0s</font>\n<font size="9">Season Time: 0m 0s</font>\n<font size="9">Actual Time: 0m 0s</font>\n<font size="9">Farm Cycle: 0</font>\n<font size="9">Candy Count: 0</font>\n<font size="9">Ornament Count: 0</font>\n<font size="9">Daily Earning: --</font>'
 runtimeBlock.TextColor3 = Color3.fromRGB(240, 243, 248)
 runtimeBlock.TextSize = 9
 runtimeBlock.Font = Enum.Font.GothamMedium
@@ -6659,7 +6659,7 @@ local function updateRuntimeMonitor()
         end
     end
     runtimeBlock.Text = string.format(
-        '<font size="9">Runtime: %s</font>\n<font size="9">Season Time: %s</font>\n<font size="9">Actual Time: %s</font>\n<font size="9">Farm Cycle: %s</font>\n<font size="9">Candy Count: %s</font>\n<font size="9">Ornaments Count: %s</font>\n<font size="9">Daily Earning: %s</font>',
+        '<font size="9">Runtime: %s</font>\n<font size="9">Season Time: %s</font>\n<font size="9">Actual Time: %s</font>\n<font size="9">Farm Cycle: %s</font>\n<font size="9">Candy Count: %s</font>\n<font size="9">Ornament Count: %s</font>\n<font size="9">Daily Earning: %s</font>',
         formatDuration(now - scriptStartedAt),
         formatDuration(cycleStartedAt and (now - cycleStartedAt) or completedCycleSeconds),
         formatDuration(actualTimeSeconds),
