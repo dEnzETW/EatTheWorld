@@ -17,7 +17,7 @@ local WhitelistedUsers = {
     "ibrak4dabra",
     "chimicaramel",
     "miskalagi",
-    "STREZTBTMTVAY",
+    "Streztbtvay",
     "Carlydemul",
     "ChickenMcNuggetsBG",
     "orewaoreda9",
