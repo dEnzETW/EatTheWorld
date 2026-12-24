@@ -1,3 +1,4 @@
+false
 -- dEnzCreator | MountEiger protected build
 -- ESCAPE trigger: 20 studs | plaintext master retained separately
 local _0xA7 = {
