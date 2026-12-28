@@ -1,5 +1,5 @@
 --[[
-    dEnzCreator - Remote Whitelist
+    Eat The World - Remote Whitelist
     Username matching uses LocalPlayer.Name, not DisplayName.
     This is client-side filtering; it is not tamper-proof.
 ]]
@@ -51,15 +51,15 @@ local function notify(title, message, duration)
 end
 
 if not LocalPlayer then
-    warn("[dEnzCreator] Whitelist check failed: LocalPlayer unavailable.")
+    warn("[Eat The World] Whitelist check failed: LocalPlayer unavailable.")
     return false
 end
 
 if not table.find(WhitelistedUsers, LocalPlayer.Name) then
-    notify("dEnzCreator", "ACCESS DENIED - Username tidak terdaftar.", 5)
-    warn("[dEnzCreator] ACCESS DENIED: " .. LocalPlayer.Name)
+    notify("Eat The World", "ACCESS DENIED - Username tidak terdaftar.", 5)
+    warn("[Eat The World] ACCESS DENIED: " .. LocalPlayer.Name)
     return false
 end
 
-notify("dEnzCreator", "ACCESS GRANTED - Welcome, " .. LocalPlayer.Name .. "!", 5)
+notify("Eat The World", "Welcome To Eat The World", 5)
 return true
