@@ -61,5 +61,5 @@ if not table.find(WhitelistedUsers, LocalPlayer.Name) then
     return false
 end
 
-notify("Eat The World", "Welcome To Eat The World", 5)
+-- Notifikasi akses berhasil ditangani oleh script utama agar tidak muncul dua kali.
 return true
