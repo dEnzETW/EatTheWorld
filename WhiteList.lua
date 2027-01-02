@@ -9,7 +9,7 @@ local StarterGui = game:GetService("StarterGui")
 local LocalPlayer = Players.LocalPlayer
 
 local WhitelistedUsers = {
-    "hanssaputra15",
+    "Streztbtvay",
     "L0rdDarkShad0w",
     "chibhothax",
     "kkiktto",
